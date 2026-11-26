@@ -1,0 +1,6 @@
+{
+  "name": "Masmorra de Ondas",
+  "description": "Fangame mobile sem fins lucrativos de sobrevivência contra ondas de Pokémon estilo Mystery Dungeon com sprites da comunidade PMDCollab.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

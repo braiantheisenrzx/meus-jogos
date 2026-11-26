@@ -1,0 +1,654 @@
+import { useState } from 'react';
+import { User } from 'firebase/auth';
+import { Lock, LogIn, Map, Play, SlidersHorizontal, Sparkles, Swords, Users, Volume2, VolumeX } from 'lucide-react';
+import { getPvpMaxAmmo } from '../game/engine';
+import {
+  IMAGE_ASSETS,
+  PMDCOLLAB_WEB_URL,
+  SCORE_PER_COIN,
+  SKIN_UNLOCK_SCORE_THRESHOLD,
+  STARTERS,
+} from '../game/constants';
+import {
+  areSkinsUnlockedForStarter,
+  getPokemonAccumulatedScore,
+  getPokemonTotalTrainingLevel,
+  getPokemonUpgrades,
+  resolveStarterVisual,
+} from '../game/storage';
+import { STORY_TOTAL_CHAPTERS } from '../game/storyMode';
+import { GameMode, PlayerProgress, StarterId } from '../game/types';
+import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
+import { TitleTipBanner } from './GameplayTipsLayer';
+import { PokemonPortrait, ResilientArtwork } from './PokemonPortrait';
+import {
+  PWAInstallEntryCard,
+  PWAInstallGuideModal,
+  PWAInstallHeaderButton,
+} from './PWAInstallUI';
+import type { ShopSection } from './ShopPanel';
+
+interface TitleOverlayProps {
+  progress: PlayerProgress;
+  selectedMode: GameMode;
+  user: User | null;
+  authLoading: boolean;
+  onSelectStarter: (id: StarterId) => void;
+  onSelectMode: (mode: GameMode) => void;
+  onToggleSelectedShiny: () => void;
+  onStartGame: () => void;
+  onOpenStoryChapters: () => void;
+  onOpenArenaCoop: () => void;
+  onOpenPvpLobby: () => void;
+  onToggleSound: () => void;
+  onOpenDisplaySettings: () => void;
+  onSignIn: () => void;
+  onOpenShop: (section?: ShopSection) => void;
+}
+
+export function TitleOverlay({
+  progress,
+  selectedMode,
+  user,
+  authLoading,
+  onSelectStarter,
+  onSelectMode,
+  onToggleSelectedShiny,
+  onStartGame,
+  onOpenStoryChapters,
+  onOpenArenaCoop,
+  onOpenPvpLobby,
+  onToggleSound,
+  onOpenDisplaySettings,
+  onSignIn,
+  onOpenShop,
+}: TitleOverlayProps) {
+  const activeStarter =
+    STARTERS.find((s) => s.id === progress.selectedStarter) ?? STARTERS[0];
+  const activeUpgrades = getPokemonUpgrades(progress, activeStarter.id);
+  const activeTrainingTotal = getPokemonTotalTrainingLevel(
+    progress,
+    activeStarter.id
+  );
+  const activeHasShiny = progress.unlockedShinies.includes(activeStarter.id);
+  const isUsingShiny = activeHasShiny && progress.selectedShiny;
+  const activeVisual = resolveStarterVisual(
+    progress,
+    activeStarter.id,
+    isUsingShiny
+  );
+  const activeStarterScore = getPokemonAccumulatedScore(progress, activeStarter.id);
+  const activeSkinsUnlocked = areSkinsUnlockedForStarter(progress, activeStarter.id);
+  const convertibleCoins = Math.floor(progress.unconvertedScore / SCORE_PER_COIN);
+  const isNewPlayer = progress.totalRuns < 3 || progress.bestScore < 1200;
+
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+
+  return (
+    <div className="absolute inset-0 z-20 title-overlay-enter">
+      <div className="absolute inset-0 flex flex-col justify-between overflow-y-auto panel-scroll">
+      {/* Measured Atmospheric Dungeon Backdrop */}
+      <div className="pointer-events-none absolute inset-0 z-0">
+        <ResilientArtwork
+          src={IMAGE_ASSETS.dungeonBackdrop}
+          alt="Clareira de masmorra misteriosa na floresta"
+          className="w-full h-full object-cover opacity-55"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0D181A]/70 via-[#0D181A]/75 to-[#0D181A]/96" />
+      </div>
+
+      {/* Compact Top Utility Strip */}
+      <header className="relative z-10 px-4 sm:px-6 pt-safe pt-3 flex items-center justify-between gap-3 title-header-enter">
+        <span className="font-display text-sm font-bold tracking-tight text-amber-300 whitespace-nowrap shrink-0">
+          Masmorra de Ondas
+        </span>
+
+        <div className="flex items-center gap-2 sm:gap-3 text-xs font-mono-tabular text-slate-200">
+          <button
+            type="button"
+            onClick={() => onOpenShop('gacha')}
+            title="Abrir Gacha Pokémon"
+            className="min-h-[36px] px-2.5 rounded-lg bg-fuchsia-500/18 hover:bg-fuchsia-500/28 border border-fuchsia-400/45 inline-flex items-center gap-1 text-fuchsia-200 font-sans text-xs font-semibold whitespace-nowrap transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+            <span>Gacha</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenShop()}
+            title="Abrir Loja da Guilda"
+            className="min-h-[36px] px-2 rounded-lg hover:bg-white/6 inline-flex items-center gap-1.5 text-amber-300 font-semibold whitespace-nowrap transition-colors"
+          >
+            <GbaItemSprite item="nugget" size={14} />
+            <span>{progress.coinsBank}</span>
+          </button>
+
+          <PWAInstallHeaderButton onOpenGuide={() => setShowInstallGuide(true)} />
+
+          {!user ? (
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={onSignIn}
+              className="min-h-[36px] px-2.5 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/12 text-slate-100 font-sans text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              <LogIn className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              <span>{authLoading ? '...' : 'Entrar'}</span>
+            </button>
+          ) : (
+            <span className="hidden sm:inline font-sans text-xs text-emerald-300 truncate max-w-[120px]">
+              {progress.displayName}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenDisplaySettings}
+            aria-label="Configurar tela, rotação e transparência"
+            title="Tela, Rotação e Interface"
+            className="min-h-[36px] px-2 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/12 text-slate-200 hover:text-amber-300 font-sans text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+            <span className="hidden sm:inline">Tela</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-label={progress.soundEnabled ? 'Silenciar som' : 'Ativar som'}
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center text-slate-200 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+          >
+            {progress.soundEnabled ? (
+              <Volume2 className="w-4 h-4" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-slate-500" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Centered Launch Hero */}
+      <div className="relative z-10 flex-1 flex flex-col items-center px-4 sm:px-8 py-4 pb-20 lg:pb-8">
+        <div className="w-full max-w-xl my-auto flex flex-col items-center text-center title-hero-enter">
+          <p className="text-xs font-medium text-emerald-300 tracking-wide">
+            Fangame sem fins lucrativos · Sprites PMDCollab
+          </p>
+
+          <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-slate-50 tracking-tight mt-1.5 text-balance leading-[1.08]">
+            Sobreviva às Ondas da Masmorra
+          </h1>
+
+          <p className="text-xs sm:text-sm text-slate-300 mt-2.5 max-w-md leading-relaxed">
+            Mire com o mouse e segure o clique esquerdo (ou use os 2 joysticks no mobile), acumule 10.000 pts e libere Evoluções, Megas e Gigantamax.
+          </p>
+
+          {/* In-App Home Screen Install Option (APK-like shortcut) */}
+          <PWAInstallEntryCard onOpenGuide={() => setShowInstallGuide(true)} />
+
+          {/* Interactive Pokémon Starter Chooser */}
+          <div className="w-full mt-5 text-left bg-[#101D20]/90 backdrop-blur-md border border-white/10 rounded-2xl p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <span className="text-xs font-semibold text-slate-200">
+                Escolha seu explorador ({progress.unlockedStarters.length}/{STARTERS.length})
+              </span>
+              <span className="text-xs font-mono-tabular text-slate-300">
+                {selectedMode === 'story' ? (
+                  <span className="text-violet-300 font-semibold">
+                    Inicia com Pikachu · Escolha na Pokébola
+                  </span>
+                ) : selectedMode === 'pvp' ? (
+                  <span className="text-amber-300 font-semibold">
+                    {activeStarter.id === 'ditto' ? (
+                      <>PvP: Super 100% · {Math.round(activeStarter.baseHp * 2.6)} HP</>
+                    ) : (
+                      <>
+                        PvP: {getPvpMaxAmmo(activeStarter.id)}{' '}
+                        {getPvpMaxAmmo(activeStarter.id) === 1 ? 'munição' : 'munições'} ·{' '}
+                        {Math.round(activeStarter.baseHp * 2.6)} HP
+                      </>
+                    )}
+                  </span>
+                ) : (
+                  <>
+                    {activeStarter.baseHp + activeUpgrades.vitality * 15} HP
+                    {activeTrainingTotal > 0 ? (
+                      <span className="text-emerald-300"> · Treino Nv.{activeTrainingTotal}</span>
+                    ) : null}
+                  </>
+                )}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-6 gap-1.5">
+              {STARTERS.map((st) => {
+                const unlocked = progress.unlockedStarters.includes(st.id);
+                const hasShiny = progress.unlockedShinies.includes(st.id);
+                const isSelected = st.id === activeStarter.id;
+                const stShowShiny = isSelected ? isUsingShiny : hasShiny;
+                const stVisual = resolveStarterVisual(progress, st.id, stShowShiny);
+
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      if (unlocked) {
+                        onSelectStarter(st.id);
+                      } else {
+                        onOpenShop(st.gachaOnly ? 'gacha' : 'pokemon');
+                      }
+                    }}
+                    title={
+                      unlocked
+                        ? `${stVisual.displayName} (${st.typeLabel}) — ${st.signatureMoveName}`
+                        : st.gachaOnly
+                          ? `${st.name} — Exclusivo do Gacha na Loja!`
+                          : `Compre ${st.name} na Loja (${st.unlockCost} moedas)`
+                    }
+                    className={`relative min-h-[54px] p-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      isSelected
+                        ? 'bg-[#1A3035] border-amber-400 shadow-sm'
+                        : unlocked
+                          ? 'bg-[#132226] border-white/10 hover:border-white/25'
+                          : st.gachaOnly
+                            ? 'bg-[#171122] border-fuchsia-400/25 opacity-70 hover:opacity-95'
+                            : 'bg-[#0E181B] border-white/8 opacity-55 hover:opacity-85'
+                    }`}
+                  >
+                    <PokemonPortrait
+                      dexId={unlocked ? stVisual.dexId : st.dexId}
+                      pokeApiSpriteId={
+                        unlocked ? stVisual.pokeApiSpriteId : st.pokeApiSpriteId
+                      }
+                      name={unlocked ? stVisual.displayName : st.name}
+                      fallbackColor={
+                        unlocked
+                          ? stShowShiny
+                            ? stVisual.shinyFallbackColor
+                            : stVisual.fallbackColor
+                          : st.fallbackColor
+                      }
+                      emotion={isSelected ? 'Determined' : 'Normal'}
+                      isShiny={stShowShiny}
+                      size="sm"
+                      className={`w-8 h-8 ${unlocked ? '' : 'grayscale'}`}
+                    />
+                    <span className="text-[10px] font-medium text-slate-200 truncate w-full text-center leading-tight">
+                      {unlocked && stVisual.skin ? stVisual.displayName : st.name}
+                    </span>
+                    {!unlocked && (
+                      st.gachaOnly ? (
+                        <Sparkles
+                          className="w-2.5 h-2.5 text-fuchsia-300 absolute top-1 right-1"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock
+                          className="w-2.5 h-2.5 text-amber-300 absolute top-1 right-1"
+                          aria-hidden="true"
+                        />
+                      )
+                    )}
+                    {unlocked && hasShiny && (
+                      <span
+                        className="text-[9px] text-amber-300 absolute top-0.5 right-1 leading-none font-bold"
+                        aria-label="Possui versão Shiny"
+                      >
+                        ★
+                      </span>
+                    )}
+                    {unlocked && stVisual.skin && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full absolute top-1 left-1 ${
+                          stVisual.category === 'mega'
+                            ? 'bg-fuchsia-400'
+                            : stVisual.category === 'gigantamax'
+                              ? 'bg-rose-400'
+                              : 'bg-emerald-400'
+                        }`}
+                        aria-label={`Skin ${stVisual.displayName}`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Starter Detail + Quick Normal/Shiny Toggle */}
+            <div className="mt-3 pt-3 border-t border-white/8 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <PokemonPortrait
+                  dexId={activeVisual.dexId}
+                  pokeApiSpriteId={activeVisual.pokeApiSpriteId}
+                  name={activeVisual.displayName}
+                  fallbackColor={
+                    isUsingShiny
+                      ? activeVisual.shinyFallbackColor
+                      : activeVisual.fallbackColor
+                  }
+                  emotion="Happy"
+                  isShiny={isUsingShiny}
+                  size="md"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-display font-bold text-sm text-slate-100">
+                      {activeVisual.displayName}
+                      {isUsingShiny ? ' ★' : ''}
+                    </span>
+                    <GbaTypePlate type={activeStarter.pokemonType} compact />
+                    {activeVisual.skin && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border ${
+                          activeVisual.category === 'mega'
+                            ? 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/45'
+                            : activeVisual.category === 'gigantamax'
+                              ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
+                              : 'bg-emerald-500/18 text-emerald-300 border-emerald-400/35'
+                        }`}
+                      >
+                        {activeVisual.category === 'gigantamax'
+                          ? 'G-MAX'
+                          : activeVisual.category === 'mega'
+                            ? 'MEGA'
+                            : 'EVO'}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className="text-xs text-amber-300 font-medium mt-0.5 truncate"
+                    title={`Super: ${activeStarter.superMoveName} — ${activeStarter.superMoveDesc}`}
+                  >
+                    {activeStarter.signatureMoveName}
+                    <span className="text-slate-500"> · </span>
+                    <span className="text-sky-300">Super: {activeStarter.superMoveName}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-300 leading-snug truncate">
+                    {activeSkinsUnlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenShop('skins')}
+                        className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2"
+                      >
+                        Evoluções / Megas / Shiny na Loja
+                      </button>
+                    ) : (
+                      <span>
+                        Skins: {activeStarterScore.toLocaleString('pt-BR')} /{' '}
+                        {SKIN_UNLOCK_SCORE_THRESHOLD.toLocaleString('pt-BR')} pts
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {activeHasShiny ? (
+                <button
+                  type="button"
+                  onClick={onToggleSelectedShiny}
+                  className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold shrink-0 inline-flex items-center gap-1 border transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isUsingShiny
+                      ? 'bg-amber-400/20 text-amber-200 border-amber-300/60'
+                      : 'bg-[#16272B] text-slate-300 border-white/10 hover:text-amber-200'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isUsingShiny ? 'Shiny' : 'Normal'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenShop('shiny')}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-[#142327] hover:bg-[#1B2F34] border border-white/10 text-[11px] font-medium text-amber-300 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  ★ Shiny
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Game Mode Selector */}
+          <div className="w-full mt-3.5 grid grid-cols-2 gap-2 text-left">
+            <button
+              type="button"
+              onClick={() => onSelectMode('story')}
+              className={`col-span-2 min-h-[68px] p-3 rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-violet-400 flex items-center justify-between gap-3 ${
+                selectedMode === 'story'
+                  ? 'bg-gradient-to-r from-[#231938]/95 via-[#1C2138]/95 to-[#16272E]/95 border-violet-400 shadow-sm'
+                  : 'bg-[#101D20]/88 border-violet-400/25 hover:border-violet-400/55'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-[#161F2C] border border-violet-400/35 flex items-center justify-center shrink-0">
+                  <GbaItemSprite item="pokeball" size={24} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-display font-bold text-sm text-slate-50">
+                      Modo História
+                    </span>
+                    <span className="text-[10px] font-mono-tabular font-semibold text-violet-300">
+                      {STORY_TOTAL_CHAPTERS} Mapas Novos
+                      {(progress.storyHighestChapter ?? 0) > 0
+                        ? ` · Cap. ${progress.storyHighestChapter}/${STORY_TOTAL_CHAPTERS}`
+                        : ''}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                    {progress.storyCompletionRewardClaimed
+                      ? `${STORY_TOTAL_CHAPTERS} capítulos com mapas, inimigos e chefes inéditos (sem Lendários ou Míticos).`
+                      : `Comece com Pikachu, encontre a Pokébola Perdida e vença os ${STORY_TOTAL_CHAPTERS} capítulos (sem Lendários/Míticos) para ganhar 1 Pokémon novo!`}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-[10px] font-mono-tabular font-semibold shrink-0 hidden sm:inline ${
+                  selectedMode === 'story' ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              >
+                {(progress.storyCompletions ?? 0) > 0
+                  ? `${progress.storyCompletions}× Concluído`
+                  : 'Campanha'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectMode('dungeon')}
+              className={`min-h-[68px] p-3 rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-amber-400 flex flex-col justify-between ${
+                selectedMode === 'dungeon'
+                  ? 'bg-[#193035]/95 border-amber-400 shadow-sm'
+                  : 'bg-[#101D20]/85 border-white/10 hover:border-white/25'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
+                  Masmorra
+                </span>
+                <span
+                  className={`text-[10px] font-mono-tabular font-semibold ${
+                    selectedMode === 'dungeon' ? 'text-amber-300' : 'text-slate-400'
+                  }`}
+                >
+                  Clássico
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug mt-1">
+                Mapa amplo, TMs e chefes a cada 3 ondas.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectMode('arena')}
+              className={`min-h-[68px] p-3 rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-amber-400 flex flex-col justify-between ${
+                selectedMode === 'arena'
+                  ? 'bg-[#163129]/95 border-emerald-400 shadow-sm'
+                  : 'bg-[#101D20]/85 border-white/10 hover:border-white/25'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
+                  Arena
+                </span>
+                <span
+                  className={`text-[10px] font-mono-tabular font-semibold ${
+                    selectedMode === 'arena' ? 'text-emerald-300' : 'text-slate-400'
+                  }`}
+                >
+                  Solo / Co-op 2–3
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug mt-1">
+                Local aberto, salas públicas/privadas e chefes 2× HP no Co-op.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectMode('pvp')}
+              className={`min-h-[68px] p-3 rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-rose-400 flex flex-col justify-between ${
+                selectedMode === 'pvp'
+                  ? 'bg-[#311622]/95 border-rose-400 shadow-sm'
+                  : 'bg-[#101D20]/85 border-white/10 hover:border-white/25'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
+                  PvP
+                </span>
+                <span
+                  className={`text-[10px] font-mono-tabular font-semibold ${
+                    selectedMode === 'pvp' ? 'text-rose-300' : 'text-slate-400'
+                  }`}
+                >
+                  3 Rodadas · 2–3J
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug mt-1">
+                Local aberto · Duelos equilibrados em 3 rodadas.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              title="Modo Defesa do Ovo (Tower Defense) temporariamente bloqueado"
+              className="min-h-[68px] p-3 rounded-xl border bg-[#0C1518]/75 border-white/8 opacity-55 cursor-not-allowed flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="font-display font-bold text-xs sm:text-sm text-slate-400 inline-flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  <span>Defesa do Ovo</span>
+                </span>
+                <span className="text-[10px] font-mono-tabular font-semibold text-slate-500">
+                  Bloqueado
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-snug mt-1">
+                Tower Defense temporariamente bloqueado.
+              </p>
+            </button>
+          </div>
+
+          {/* Primary Single High-Contrast Action */}
+          <div className="w-full mt-3.5 flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              onClick={selectedMode === 'pvp' ? onOpenPvpLobby : onStartGame}
+              className={`w-full min-h-[52px] px-6 py-3 rounded-xl active:scale-[0.98] text-[#0B1416] font-display font-bold text-base flex items-center justify-center gap-2 shadow-lg transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white ${
+                selectedMode === 'story'
+                  ? 'bg-violet-400 hover:bg-violet-300 shadow-violet-950/30'
+                  : selectedMode === 'pvp'
+                    ? 'bg-rose-400 hover:bg-rose-300 shadow-rose-950/30'
+                    : selectedMode === 'tower_defense'
+                      ? 'bg-sky-400 hover:bg-sky-300 shadow-sky-950/30'
+                      : selectedMode === 'arena'
+                        ? 'bg-emerald-400 hover:bg-emerald-300 shadow-emerald-950/30'
+                        : 'bg-amber-400 hover:bg-amber-300 shadow-amber-950/30'
+              }`}
+            >
+              {selectedMode === 'pvp' ? (
+                <Swords className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+              )}
+              <span>
+                {selectedMode === 'story'
+                  ? 'Iniciar Modo História'
+                  : selectedMode === 'pvp'
+                    ? 'Abrir Salas PvP (3 Rodadas)'
+                    : selectedMode === 'tower_defense'
+                      ? 'Proteger o Ovo'
+                      : selectedMode === 'arena'
+                        ? 'Iniciar Arena Solo'
+                        : 'Iniciar Expedição'}
+              </span>
+            </button>
+
+            {selectedMode === 'story' && (
+              <button
+                type="button"
+                onClick={onOpenStoryChapters}
+                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1D1631] hover:bg-[#281E42] active:scale-[0.98] border border-violet-400/45 text-violet-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-violet-300"
+              >
+                <Map className="w-4 h-4 text-violet-300" aria-hidden="true" />
+                <span>Ver Mapa dos {STORY_TOTAL_CHAPTERS} Capítulos (Escolher Capítulo)</span>
+              </button>
+            )}
+
+            {selectedMode === 'arena' && (
+              <button
+                type="button"
+                onClick={onOpenArenaCoop}
+                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#13292D] hover:bg-[#1B3A40] active:scale-[0.98] border border-emerald-400/45 text-emerald-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-300"
+              >
+                <Users className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+                <span>Arena Co-op (2–3 Jogadores · Salas & Códigos)</span>
+              </button>
+            )}
+
+            {convertibleCoins > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenShop()}
+                className="text-xs text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1.5 font-mono-tabular underline underline-offset-2"
+              >
+                <GbaItemSprite item="star_piece" size={14} />
+                <span>
+                  {progress.unconvertedScore.toLocaleString('pt-BR')} pts prontos para converter (+
+                  {convertibleCoins} moedas na Loja)
+                </span>
+              </button>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-400 font-mono-tabular">
+              <span>Recorde: {progress.bestScore.toLocaleString('pt-BR')} pts</span>
+              <span aria-hidden="true">·</span>
+              <span>Onda {progress.bestWave}</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href={PMDCOLLAB_WEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-sans text-slate-300 hover:text-amber-300 underline underline-offset-2"
+              >
+                sprites.pmdcollab.org
+              </a>
+            </div>
+
+            <TitleTipBanner isNewPlayer={isNewPlayer} selectedMode={selectedMode} />
+          </div>
+        </div>
+      </div>
+      </div>
+
+      <PWAInstallGuideModal
+        open={showInstallGuide}
+        onClose={() => setShowInstallGuide(false)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,393 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Private player wallet, unlocked Pokémon, shiny variants, guild upgrades, and best records (contains zero PII).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public explorer nickname shown on rankings.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "coinsBank": {
+          "type": "number",
+          "description": "Current spendable shop coins balance."
+        },
+        "unconvertedScore": {
+          "type": "number",
+          "description": "Accumulated score points available to convert into shop coins."
+        },
+        "totalScoreEarned": {
+          "type": "number",
+          "description": "Lifetime score accumulated across all runs."
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Highest single-run score achieved."
+        },
+        "bestWave": {
+          "type": "number",
+          "description": "Highest wave reached in a single run (capped at final wave 150)."
+        },
+        "bestKo": {
+          "type": "number",
+          "description": "Highest Pokémon KOs in a single run."
+        },
+        "bestTimeSec": {
+          "type": "number",
+          "description": "Longest survival time in seconds."
+        },
+        "totalRuns": {
+          "type": "number",
+          "description": "Total completed expeditions."
+        },
+        "totalKo": {
+          "type": "number",
+          "description": "Cumulative Pokémon defeated across all runs."
+        },
+        "totalBossesDefeated": {
+          "type": "number",
+          "description": "Cumulative bosses defeated across all runs."
+        },
+        "victoriesCount": {
+          "type": "number",
+          "description": "Total Wave 150 victories achieved."
+        },
+        "unlockedAchievements": {
+          "type": "array",
+          "description": "List of unlocked achievement IDs (max 30)."
+        },
+        "selectedStarter": {
+          "type": "string",
+          "description": "Currently selected playable Pokémon ID.",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "selectedShiny": {
+          "type": "boolean",
+          "description": "Whether the currently equipped starter uses its Shiny variant."
+        },
+        "unlockedStarters": {
+          "type": "array",
+          "description": "List of unlocked playable Pokémon IDs (max 80)."
+        },
+        "unlockedShinies": {
+          "type": "array",
+          "description": "List of unlocked Shiny Pokémon IDs (max 80)."
+        },
+        "guildUpgrades": {
+          "type": "object",
+          "description": "Legacy/active Pokémon snapshot of permanent training levels (vitality, power, agility, magnet, fortune)."
+        },
+        "pokemonUpgrades": {
+          "type": "object",
+          "description": "Map keyed by valid playable StarterId containing individual permanent training levels (vitality, power, agility, magnet, fortune) for each Pokémon."
+        },
+        "pokemonScores": {
+          "type": "object",
+          "description": "Map keyed by valid playable StarterId storing cumulative elimination score points per Pokémon (10,000 points unlocks Evolution, Mega, and normal-size Gigantamax skins in the shop)."
+        },
+        "unlockedSkins": {
+          "type": "array",
+          "description": "List of unlocked cosmetic Evolution, Mega Evolution, and normal-size Gigantamax skin IDs (max 150, pattern ^[a-z0-9_]+$)."
+        },
+        "selectedSkins": {
+          "type": "object",
+          "description": "Map keyed by valid playable StarterId mapping to the currently equipped cosmetic skin ID (minLength 1, maxLength 32, pattern ^[a-z0-9_]+$)."
+        },
+        "discoveredDexIds": {
+          "type": "array",
+          "description": "List of discovered 4-digit PMDCollab Pokédex IDs (max 220)."
+        },
+        "arceusGachaResetV1": {
+          "type": "boolean",
+          "description": "One-time migration flag indicating pre-Gacha Arceus was cleared so Arceus is exclusively earned via Gacha."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "coinsBank",
+        "unconvertedScore",
+        "totalScoreEarned",
+        "bestScore",
+        "bestWave",
+        "bestKo",
+        "bestTimeSec",
+        "totalRuns",
+        "selectedStarter",
+        "selectedShiny",
+        "unlockedStarters",
+        "unlockedShinies",
+        "guildUpgrades",
+        "discoveredDexIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RankingEntry": {
+      "title": "RankingEntry",
+      "description": "Immutable public leaderboard submission powering Global, Weekly, and By-Type rankings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Author UID of the player who achieved this run.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Public trainer display name (no email/PII).",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "score": {
+          "type": "number",
+          "description": "Final run score points."
+        },
+        "wave": {
+          "type": "number",
+          "description": "Final wave reached (capped at final wave 150)."
+        },
+        "koCount": {
+          "type": "number",
+          "description": "Total enemy Pokémon defeated in the run."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Survival duration in seconds."
+        },
+        "starterId": {
+          "type": "string",
+          "description": "Playable Pokémon ID used during the run.",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "starterDexId": {
+          "type": "string",
+          "description": "4-digit PMDCollab Pokédex ID for portrait rendering.",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "pokemonType": {
+          "type": "string",
+          "description": "Primary Pokémon type for By-Type leaderboard filtering.",
+          "enum": [
+            "electric",
+            "fire",
+            "grass",
+            "water",
+            "normal",
+            "fighting",
+            "ghost",
+            "ice",
+            "dark",
+            "dragon",
+            "psychic",
+            "bug",
+            "flying",
+            "steel",
+            "ground"
+          ]
+        },
+        "isShiny": {
+          "type": "boolean",
+          "description": "Whether the player used a Shiny Pokémon for this run."
+        },
+        "weekKey": {
+          "type": "string",
+          "description": "ISO week key (YYYY-Www) used for Weekly rankings.",
+          "minLength": 8,
+          "maxLength": 8,
+          "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true to permit public leaderboard listing."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the submission."
+        }
+      },
+      "required": [
+        "userId",
+        "playerName",
+        "score",
+        "wave",
+        "koCount",
+        "durationSec",
+        "starterId",
+        "starterDexId",
+        "pokemonType",
+        "isShiny",
+        "weekKey",
+        "isPublic",
+        "createdAt"
+      ]
+    },
+    "PvpVictoryEntry": {
+      "title": "PvpVictoryEntry",
+      "description": "Immutable public PvP match victory record aggregated per player for Global, Weekly, and By-Type Most PvP Wins rankings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Author UID of the player who won the PvP match.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Public trainer display name (no email/PII).",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "roundWins": {
+          "type": "number",
+          "description": "Number of rounds won in the PvP match (1 to 7, supporting 3-round 2P, 5-round 3P, and tiebreakers)."
+        },
+        "totalRounds": {
+          "type": "number",
+          "description": "Total rounds played in the PvP match (1 to 7)."
+        },
+        "koCount": {
+          "type": "number",
+          "description": "Total rival KOs scored during the PvP match."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Match duration in seconds."
+        },
+        "starterId": {
+          "type": "string",
+          "description": "Playable Pokémon ID used during the PvP victory.",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "starterDexId": {
+          "type": "string",
+          "description": "4-digit PMDCollab Pokédex ID for portrait rendering.",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "pokemonType": {
+          "type": "string",
+          "description": "Primary Pokémon type for By-Type PvP rankings.",
+          "enum": [
+            "electric",
+            "fire",
+            "grass",
+            "water",
+            "normal",
+            "fighting",
+            "ghost",
+            "ice",
+            "dark",
+            "dragon",
+            "psychic",
+            "bug",
+            "flying",
+            "steel",
+            "ground"
+          ]
+        },
+        "isShiny": {
+          "type": "boolean",
+          "description": "Whether the player used a Shiny Pokémon in this victory."
+        },
+        "weekKey": {
+          "type": "string",
+          "description": "ISO week key (YYYY-Www) used for Weekly PvP rankings.",
+          "minLength": 8,
+          "maxLength": 8,
+          "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true to permit public leaderboard listing."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the PvP victory record."
+        }
+      },
+      "required": [
+        "userId",
+        "playerName",
+        "roundWins",
+        "totalRounds",
+        "koCount",
+        "durationSec",
+        "starterId",
+        "starterDexId",
+        "pokemonType",
+        "isShiny",
+        "weekKey",
+        "isPublic",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Owner-only cloud progress, wallet, unlocked Pokémon, shinies, and permanent guild upgrades."
+    },
+    "/rankings/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/RankingEntry"
+      },
+      "description": "Public immutable leaderboard records supporting classic Dungeon Global, Weekly, and By-Type rankings."
+    },
+    "/arena_rankings/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/RankingEntry"
+      },
+      "description": "Public immutable leaderboard records supporting Arena da Clareira Global, Weekly, and By-Type rankings."
+    },
+    "/td_rankings/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/RankingEntry"
+      },
+      "description": "Public immutable leaderboard records supporting Defesa do Ovo (Tower Defense) Global, Weekly, and By-Type rankings."
+    },
+    "/pvp_rankings/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/PvpVictoryEntry"
+      },
+      "description": "Public immutable PvP match victory records aggregated to rank players by most PvP wins."
+    }
+  }
+}

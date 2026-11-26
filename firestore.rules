@@ -1,0 +1,789 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'apocalipticoarmagedon48@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isValidStringList(val, minLen, maxLen) {
+      return val is list &&
+        val.size() >= minLen &&
+        val.size() <= maxLen &&
+        (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidGuildUpgrades(m) {
+      return m is map &&
+        m.keys().hasAll(['vitality', 'power', 'agility', 'magnet', 'fortune']) &&
+        m.keys().hasOnly(['vitality', 'power', 'agility', 'magnet', 'fortune']) &&
+        m.vitality is int && m.vitality >= 0 && m.vitality <= 5 &&
+        m.power is int && m.power >= 0 && m.power <= 5 &&
+        m.agility is int && m.agility >= 0 && m.agility <= 5 &&
+        m.magnet is int && m.magnet >= 0 && m.magnet <= 4 &&
+        m.fortune is int && m.fortune >= 0 && m.fortune <= 4;
+    }
+
+    function isValidPokemonUpgrades(m) {
+      return m is map &&
+        m.keys().hasOnly([
+          'pikachu',
+          'charmander',
+          'bulbasaur',
+          'squirtle',
+          'eevee',
+          'riolu',
+          'ralts',
+          'gengar',
+          'glaceon',
+          'umbreon',
+          'scyther',
+          'ceruledge',
+          'dratini',
+          'mareep',
+          'rookidee',
+          'aegislash',
+          'sandile',
+          'slakoth',
+          'arceus',
+          'froakie',
+          'aron',
+          'cubone',
+          'ditto',
+          'magnemite',
+          'zorua',
+          'shinx',
+          'growlithe',
+          'geodude',
+          'zubat',
+          'pidgey',
+          'rattata',
+          'caterpie',
+          'magikarp',
+          'bidoof',
+          'zigzagoon',
+          'wooper',
+          'oddish',
+          'psyduck',
+          'poliwag',
+          'snorlax',
+          'lapras',
+          'mimikyu',
+          'absol',
+          'flygon',
+          'milotic',
+          'tinkaton',
+          'heracross',
+          'togekiss',
+          'weavile',
+          'garchomp',
+          'metagross',
+          'tyranitar',
+          'salamence',
+          'dragapult',
+          'hydreigon',
+          'volcarona',
+          'baxcalibur',
+          'kingambit',
+          'annihilape',
+          'mewtwo',
+          'giratina'
+        ]) &&
+        (!('pikachu' in m) || isValidGuildUpgrades(m.pikachu)) &&
+        (!('charmander' in m) || isValidGuildUpgrades(m.charmander)) &&
+        (!('bulbasaur' in m) || isValidGuildUpgrades(m.bulbasaur)) &&
+        (!('squirtle' in m) || isValidGuildUpgrades(m.squirtle)) &&
+        (!('eevee' in m) || isValidGuildUpgrades(m.eevee)) &&
+        (!('riolu' in m) || isValidGuildUpgrades(m.riolu)) &&
+        (!('ralts' in m) || isValidGuildUpgrades(m.ralts)) &&
+        (!('gengar' in m) || isValidGuildUpgrades(m.gengar)) &&
+        (!('glaceon' in m) || isValidGuildUpgrades(m.glaceon)) &&
+        (!('umbreon' in m) || isValidGuildUpgrades(m.umbreon)) &&
+        (!('scyther' in m) || isValidGuildUpgrades(m.scyther)) &&
+        (!('ceruledge' in m) || isValidGuildUpgrades(m.ceruledge)) &&
+        (!('dratini' in m) || isValidGuildUpgrades(m.dratini)) &&
+        (!('mareep' in m) || isValidGuildUpgrades(m.mareep)) &&
+        (!('rookidee' in m) || isValidGuildUpgrades(m.rookidee)) &&
+        (!('aegislash' in m) || isValidGuildUpgrades(m.aegislash)) &&
+        (!('sandile' in m) || isValidGuildUpgrades(m.sandile)) &&
+        (!('slakoth' in m) || isValidGuildUpgrades(m.slakoth)) &&
+        (!('arceus' in m) || isValidGuildUpgrades(m.arceus)) &&
+        (!('froakie' in m) || isValidGuildUpgrades(m.froakie)) &&
+        (!('aron' in m) || isValidGuildUpgrades(m.aron)) &&
+        (!('cubone' in m) || isValidGuildUpgrades(m.cubone)) &&
+        (!('ditto' in m) || isValidGuildUpgrades(m.ditto)) &&
+        (!('magnemite' in m) || isValidGuildUpgrades(m.magnemite)) &&
+        (!('zorua' in m) || isValidGuildUpgrades(m.zorua)) &&
+        (!('shinx' in m) || isValidGuildUpgrades(m.shinx)) &&
+        (!('growlithe' in m) || isValidGuildUpgrades(m.growlithe)) &&
+        (!('geodude' in m) || isValidGuildUpgrades(m.geodude)) &&
+        (!('zubat' in m) || isValidGuildUpgrades(m.zubat)) &&
+        (!('pidgey' in m) || isValidGuildUpgrades(m.pidgey)) &&
+        (!('rattata' in m) || isValidGuildUpgrades(m.rattata)) &&
+        (!('caterpie' in m) || isValidGuildUpgrades(m.caterpie)) &&
+        (!('magikarp' in m) || isValidGuildUpgrades(m.magikarp)) &&
+        (!('bidoof' in m) || isValidGuildUpgrades(m.bidoof)) &&
+        (!('zigzagoon' in m) || isValidGuildUpgrades(m.zigzagoon)) &&
+        (!('wooper' in m) || isValidGuildUpgrades(m.wooper)) &&
+        (!('oddish' in m) || isValidGuildUpgrades(m.oddish)) &&
+        (!('psyduck' in m) || isValidGuildUpgrades(m.psyduck)) &&
+        (!('poliwag' in m) || isValidGuildUpgrades(m.poliwag)) &&
+        (!('snorlax' in m) || isValidGuildUpgrades(m.snorlax)) &&
+        (!('lapras' in m) || isValidGuildUpgrades(m.lapras)) &&
+        (!('mimikyu' in m) || isValidGuildUpgrades(m.mimikyu)) &&
+        (!('absol' in m) || isValidGuildUpgrades(m.absol)) &&
+        (!('flygon' in m) || isValidGuildUpgrades(m.flygon)) &&
+        (!('milotic' in m) || isValidGuildUpgrades(m.milotic)) &&
+        (!('tinkaton' in m) || isValidGuildUpgrades(m.tinkaton)) &&
+        (!('heracross' in m) || isValidGuildUpgrades(m.heracross)) &&
+        (!('togekiss' in m) || isValidGuildUpgrades(m.togekiss)) &&
+        (!('weavile' in m) || isValidGuildUpgrades(m.weavile)) &&
+        (!('garchomp' in m) || isValidGuildUpgrades(m.garchomp)) &&
+        (!('metagross' in m) || isValidGuildUpgrades(m.metagross)) &&
+        (!('tyranitar' in m) || isValidGuildUpgrades(m.tyranitar)) &&
+        (!('salamence' in m) || isValidGuildUpgrades(m.salamence)) &&
+        (!('dragapult' in m) || isValidGuildUpgrades(m.dragapult)) &&
+        (!('hydreigon' in m) || isValidGuildUpgrades(m.hydreigon)) &&
+        (!('volcarona' in m) || isValidGuildUpgrades(m.volcarona)) &&
+        (!('baxcalibur' in m) || isValidGuildUpgrades(m.baxcalibur)) &&
+        (!('kingambit' in m) || isValidGuildUpgrades(m.kingambit)) &&
+        (!('annihilape' in m) || isValidGuildUpgrades(m.annihilape)) &&
+        (!('mewtwo' in m) || isValidGuildUpgrades(m.mewtwo)) &&
+        (!('giratina' in m) || isValidGuildUpgrades(m.giratina));
+    }
+
+    function isValidPokemonScores(m) {
+      return m is map &&
+        m.keys().hasOnly([
+          'pikachu',
+          'charmander',
+          'bulbasaur',
+          'squirtle',
+          'eevee',
+          'riolu',
+          'ralts',
+          'gengar',
+          'glaceon',
+          'umbreon',
+          'scyther',
+          'ceruledge',
+          'dratini',
+          'mareep',
+          'rookidee',
+          'aegislash',
+          'sandile',
+          'slakoth',
+          'arceus',
+          'froakie',
+          'aron',
+          'cubone',
+          'ditto',
+          'magnemite',
+          'zorua',
+          'shinx',
+          'growlithe',
+          'geodude',
+          'zubat',
+          'pidgey',
+          'rattata',
+          'caterpie',
+          'magikarp',
+          'bidoof',
+          'zigzagoon',
+          'wooper',
+          'oddish',
+          'psyduck',
+          'poliwag',
+          'snorlax',
+          'lapras',
+          'mimikyu',
+          'absol',
+          'flygon',
+          'milotic',
+          'tinkaton',
+          'heracross',
+          'togekiss',
+          'weavile',
+          'garchomp',
+          'metagross',
+          'tyranitar',
+          'salamence',
+          'dragapult',
+          'hydreigon',
+          'volcarona',
+          'baxcalibur',
+          'kingambit',
+          'annihilape',
+          'mewtwo',
+          'giratina'
+        ]) &&
+        (!('pikachu' in m) || isValidNonNegNumber(m.pikachu, 1000000000)) &&
+        (!('charmander' in m) || isValidNonNegNumber(m.charmander, 1000000000)) &&
+        (!('bulbasaur' in m) || isValidNonNegNumber(m.bulbasaur, 1000000000)) &&
+        (!('squirtle' in m) || isValidNonNegNumber(m.squirtle, 1000000000)) &&
+        (!('eevee' in m) || isValidNonNegNumber(m.eevee, 1000000000)) &&
+        (!('riolu' in m) || isValidNonNegNumber(m.riolu, 1000000000)) &&
+        (!('ralts' in m) || isValidNonNegNumber(m.ralts, 1000000000)) &&
+        (!('gengar' in m) || isValidNonNegNumber(m.gengar, 1000000000)) &&
+        (!('glaceon' in m) || isValidNonNegNumber(m.glaceon, 1000000000)) &&
+        (!('umbreon' in m) || isValidNonNegNumber(m.umbreon, 1000000000)) &&
+        (!('scyther' in m) || isValidNonNegNumber(m.scyther, 1000000000)) &&
+        (!('ceruledge' in m) || isValidNonNegNumber(m.ceruledge, 1000000000)) &&
+        (!('dratini' in m) || isValidNonNegNumber(m.dratini, 1000000000)) &&
+        (!('mareep' in m) || isValidNonNegNumber(m.mareep, 1000000000)) &&
+        (!('rookidee' in m) || isValidNonNegNumber(m.rookidee, 1000000000)) &&
+        (!('aegislash' in m) || isValidNonNegNumber(m.aegislash, 1000000000)) &&
+        (!('sandile' in m) || isValidNonNegNumber(m.sandile, 1000000000)) &&
+        (!('slakoth' in m) || isValidNonNegNumber(m.slakoth, 1000000000)) &&
+        (!('arceus' in m) || isValidNonNegNumber(m.arceus, 1000000000)) &&
+        (!('froakie' in m) || isValidNonNegNumber(m.froakie, 1000000000)) &&
+        (!('aron' in m) || isValidNonNegNumber(m.aron, 1000000000)) &&
+        (!('cubone' in m) || isValidNonNegNumber(m.cubone, 1000000000)) &&
+        (!('ditto' in m) || isValidNonNegNumber(m.ditto, 1000000000)) &&
+        (!('magnemite' in m) || isValidNonNegNumber(m.magnemite, 1000000000)) &&
+        (!('zorua' in m) || isValidNonNegNumber(m.zorua, 1000000000)) &&
+        (!('shinx' in m) || isValidNonNegNumber(m.shinx, 1000000000)) &&
+        (!('growlithe' in m) || isValidNonNegNumber(m.growlithe, 1000000000)) &&
+        (!('geodude' in m) || isValidNonNegNumber(m.geodude, 1000000000)) &&
+        (!('zubat' in m) || isValidNonNegNumber(m.zubat, 1000000000)) &&
+        (!('pidgey' in m) || isValidNonNegNumber(m.pidgey, 1000000000)) &&
+        (!('rattata' in m) || isValidNonNegNumber(m.rattata, 1000000000)) &&
+        (!('caterpie' in m) || isValidNonNegNumber(m.caterpie, 1000000000)) &&
+        (!('magikarp' in m) || isValidNonNegNumber(m.magikarp, 1000000000)) &&
+        (!('bidoof' in m) || isValidNonNegNumber(m.bidoof, 1000000000)) &&
+        (!('zigzagoon' in m) || isValidNonNegNumber(m.zigzagoon, 1000000000)) &&
+        (!('wooper' in m) || isValidNonNegNumber(m.wooper, 1000000000)) &&
+        (!('oddish' in m) || isValidNonNegNumber(m.oddish, 1000000000)) &&
+        (!('psyduck' in m) || isValidNonNegNumber(m.psyduck, 1000000000)) &&
+        (!('poliwag' in m) || isValidNonNegNumber(m.poliwag, 1000000000)) &&
+        (!('snorlax' in m) || isValidNonNegNumber(m.snorlax, 1000000000)) &&
+        (!('lapras' in m) || isValidNonNegNumber(m.lapras, 1000000000)) &&
+        (!('mimikyu' in m) || isValidNonNegNumber(m.mimikyu, 1000000000)) &&
+        (!('absol' in m) || isValidNonNegNumber(m.absol, 1000000000)) &&
+        (!('flygon' in m) || isValidNonNegNumber(m.flygon, 1000000000)) &&
+        (!('milotic' in m) || isValidNonNegNumber(m.milotic, 1000000000)) &&
+        (!('tinkaton' in m) || isValidNonNegNumber(m.tinkaton, 1000000000)) &&
+        (!('heracross' in m) || isValidNonNegNumber(m.heracross, 1000000000)) &&
+        (!('togekiss' in m) || isValidNonNegNumber(m.togekiss, 1000000000)) &&
+        (!('weavile' in m) || isValidNonNegNumber(m.weavile, 1000000000)) &&
+        (!('garchomp' in m) || isValidNonNegNumber(m.garchomp, 1000000000)) &&
+        (!('metagross' in m) || isValidNonNegNumber(m.metagross, 1000000000)) &&
+        (!('tyranitar' in m) || isValidNonNegNumber(m.tyranitar, 1000000000)) &&
+        (!('salamence' in m) || isValidNonNegNumber(m.salamence, 1000000000)) &&
+        (!('dragapult' in m) || isValidNonNegNumber(m.dragapult, 1000000000)) &&
+        (!('hydreigon' in m) || isValidNonNegNumber(m.hydreigon, 1000000000)) &&
+        (!('volcarona' in m) || isValidNonNegNumber(m.volcarona, 1000000000)) &&
+        (!('baxcalibur' in m) || isValidNonNegNumber(m.baxcalibur, 1000000000)) &&
+        (!('kingambit' in m) || isValidNonNegNumber(m.kingambit, 1000000000)) &&
+        (!('annihilape' in m) || isValidNonNegNumber(m.annihilape, 1000000000)) &&
+        (!('mewtwo' in m) || isValidNonNegNumber(m.mewtwo, 1000000000)) &&
+        (!('giratina' in m) || isValidNonNegNumber(m.giratina, 1000000000));
+    }
+
+    function isValidSkinId(s) {
+      return isValidString(s, 1, 32) && s.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidSelectedSkins(m) {
+      return m is map &&
+        m.keys().hasOnly([
+          'pikachu',
+          'charmander',
+          'bulbasaur',
+          'squirtle',
+          'eevee',
+          'riolu',
+          'ralts',
+          'gengar',
+          'glaceon',
+          'umbreon',
+          'scyther',
+          'ceruledge',
+          'dratini',
+          'mareep',
+          'rookidee',
+          'aegislash',
+          'sandile',
+          'slakoth',
+          'arceus',
+          'froakie',
+          'aron',
+          'cubone',
+          'ditto',
+          'magnemite',
+          'zorua',
+          'shinx',
+          'growlithe',
+          'geodude',
+          'zubat',
+          'pidgey',
+          'rattata',
+          'caterpie',
+          'magikarp',
+          'bidoof',
+          'zigzagoon',
+          'wooper',
+          'oddish',
+          'psyduck',
+          'poliwag',
+          'snorlax',
+          'lapras',
+          'mimikyu',
+          'absol',
+          'flygon',
+          'milotic',
+          'tinkaton',
+          'heracross',
+          'togekiss',
+          'weavile',
+          'garchomp',
+          'metagross',
+          'tyranitar',
+          'salamence',
+          'dragapult',
+          'hydreigon',
+          'volcarona',
+          'baxcalibur',
+          'kingambit',
+          'annihilape',
+          'mewtwo',
+          'giratina'
+        ]) &&
+        (!('pikachu' in m) || isValidSkinId(m.pikachu)) &&
+        (!('charmander' in m) || isValidSkinId(m.charmander)) &&
+        (!('bulbasaur' in m) || isValidSkinId(m.bulbasaur)) &&
+        (!('squirtle' in m) || isValidSkinId(m.squirtle)) &&
+        (!('eevee' in m) || isValidSkinId(m.eevee)) &&
+        (!('riolu' in m) || isValidSkinId(m.riolu)) &&
+        (!('ralts' in m) || isValidSkinId(m.ralts)) &&
+        (!('gengar' in m) || isValidSkinId(m.gengar)) &&
+        (!('glaceon' in m) || isValidSkinId(m.glaceon)) &&
+        (!('umbreon' in m) || isValidSkinId(m.umbreon)) &&
+        (!('scyther' in m) || isValidSkinId(m.scyther)) &&
+        (!('ceruledge' in m) || isValidSkinId(m.ceruledge)) &&
+        (!('dratini' in m) || isValidSkinId(m.dratini)) &&
+        (!('mareep' in m) || isValidSkinId(m.mareep)) &&
+        (!('rookidee' in m) || isValidSkinId(m.rookidee)) &&
+        (!('aegislash' in m) || isValidSkinId(m.aegislash)) &&
+        (!('sandile' in m) || isValidSkinId(m.sandile)) &&
+        (!('slakoth' in m) || isValidSkinId(m.slakoth)) &&
+        (!('arceus' in m) || isValidSkinId(m.arceus)) &&
+        (!('froakie' in m) || isValidSkinId(m.froakie)) &&
+        (!('aron' in m) || isValidSkinId(m.aron)) &&
+        (!('cubone' in m) || isValidSkinId(m.cubone)) &&
+        (!('ditto' in m) || isValidSkinId(m.ditto)) &&
+        (!('magnemite' in m) || isValidSkinId(m.magnemite)) &&
+        (!('zorua' in m) || isValidSkinId(m.zorua)) &&
+        (!('shinx' in m) || isValidSkinId(m.shinx)) &&
+        (!('growlithe' in m) || isValidSkinId(m.growlithe)) &&
+        (!('geodude' in m) || isValidSkinId(m.geodude)) &&
+        (!('zubat' in m) || isValidSkinId(m.zubat)) &&
+        (!('pidgey' in m) || isValidSkinId(m.pidgey)) &&
+        (!('rattata' in m) || isValidSkinId(m.rattata)) &&
+        (!('caterpie' in m) || isValidSkinId(m.caterpie)) &&
+        (!('magikarp' in m) || isValidSkinId(m.magikarp)) &&
+        (!('bidoof' in m) || isValidSkinId(m.bidoof)) &&
+        (!('zigzagoon' in m) || isValidSkinId(m.zigzagoon)) &&
+        (!('wooper' in m) || isValidSkinId(m.wooper)) &&
+        (!('oddish' in m) || isValidSkinId(m.oddish)) &&
+        (!('psyduck' in m) || isValidSkinId(m.psyduck)) &&
+        (!('poliwag' in m) || isValidSkinId(m.poliwag)) &&
+        (!('snorlax' in m) || isValidSkinId(m.snorlax)) &&
+        (!('lapras' in m) || isValidSkinId(m.lapras)) &&
+        (!('mimikyu' in m) || isValidSkinId(m.mimikyu)) &&
+        (!('absol' in m) || isValidSkinId(m.absol)) &&
+        (!('flygon' in m) || isValidSkinId(m.flygon)) &&
+        (!('milotic' in m) || isValidSkinId(m.milotic)) &&
+        (!('tinkaton' in m) || isValidSkinId(m.tinkaton)) &&
+        (!('heracross' in m) || isValidSkinId(m.heracross)) &&
+        (!('togekiss' in m) || isValidSkinId(m.togekiss)) &&
+        (!('weavile' in m) || isValidSkinId(m.weavile)) &&
+        (!('garchomp' in m) || isValidSkinId(m.garchomp)) &&
+        (!('metagross' in m) || isValidSkinId(m.metagross)) &&
+        (!('tyranitar' in m) || isValidSkinId(m.tyranitar)) &&
+        (!('salamence' in m) || isValidSkinId(m.salamence)) &&
+        (!('dragapult' in m) || isValidSkinId(m.dragapult)) &&
+        (!('hydreigon' in m) || isValidSkinId(m.hydreigon)) &&
+        (!('volcarona' in m) || isValidSkinId(m.volcarona)) &&
+        (!('baxcalibur' in m) || isValidSkinId(m.baxcalibur)) &&
+        (!('kingambit' in m) || isValidSkinId(m.kingambit)) &&
+        (!('annihilape' in m) || isValidSkinId(m.annihilape)) &&
+        (!('mewtwo' in m) || isValidSkinId(m.mewtwo)) &&
+        (!('giratina' in m) || isValidSkinId(m.giratina));
+    }
+
+    function isValidPokemonType(t) {
+      return t is string && t in [
+        'electric',
+        'fire',
+        'grass',
+        'water',
+        'normal',
+        'fighting',
+        'ghost',
+        'ice',
+        'dark',
+        'dragon',
+        'psychic',
+        'bug',
+        'flying',
+        'steel',
+        'ground'
+      ];
+    }
+
+    function isValidUnlockedAchievements(val) {
+      return val is list &&
+        val.size() <= 30 &&
+        val.hasOnly([
+          'first_expedition',
+          'ko_250',
+          'ko_1000',
+          'ko_5000',
+          'bosses_10',
+          'bosses_50',
+          'wave_20',
+          'wave_50',
+          'wave_100',
+          'wave_150_victory',
+          'score_15000',
+          'bestiary_30'
+        ]);
+    }
+
+    function isValidPlayerProfile(data, uid) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'coinsBank',
+          'unconvertedScore',
+          'totalScoreEarned',
+          'bestScore',
+          'bestWave',
+          'bestKo',
+          'bestTimeSec',
+          'totalRuns',
+          'selectedStarter',
+          'selectedShiny',
+          'unlockedStarters',
+          'unlockedShinies',
+          'guildUpgrades',
+          'discoveredDexIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'coinsBank',
+          'unconvertedScore',
+          'totalScoreEarned',
+          'bestScore',
+          'bestWave',
+          'bestKo',
+          'bestTimeSec',
+          'totalRuns',
+          'totalKo',
+          'totalBossesDefeated',
+          'victoriesCount',
+          'unlockedAchievements',
+          'selectedStarter',
+          'selectedShiny',
+          'unlockedStarters',
+          'unlockedShinies',
+          'guildUpgrades',
+          'pokemonUpgrades',
+          'pokemonScores',
+          'unlockedSkins',
+          'selectedSkins',
+          'discoveredDexIds',
+          'arceusGachaResetV1',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.userId == uid &&
+        isValidId(data.userId) &&
+        isValidString(data.displayName, 1, 32) &&
+        isValidNonNegNumber(data.coinsBank, 10000000) &&
+        isValidNonNegNumber(data.unconvertedScore, 100000000) &&
+        isValidNonNegNumber(data.totalScoreEarned, 1000000000) &&
+        isValidNonNegNumber(data.bestScore, 50000000) &&
+        isValidNonNegNumber(data.bestWave, 150) &&
+        isValidNonNegNumber(data.bestKo, 500000) &&
+        isValidNonNegNumber(data.bestTimeSec, 86400) &&
+        isValidNonNegNumber(data.totalRuns, 100000) &&
+        (!('totalKo' in data) || isValidNonNegNumber(data.totalKo, 50000000)) &&
+        (!('totalBossesDefeated' in data) || isValidNonNegNumber(data.totalBossesDefeated, 1000000)) &&
+        (!('victoriesCount' in data) || isValidNonNegNumber(data.victoriesCount, 100000)) &&
+        (!('unlockedAchievements' in data) || isValidUnlockedAchievements(data.unlockedAchievements)) &&
+        isValidString(data.selectedStarter, 1, 24) &&
+        data.selectedStarter.matches('^[a-z0-9_]+$') &&
+        data.selectedShiny is bool &&
+        isValidStringList(data.unlockedStarters, 1, 80) &&
+        isValidStringList(data.unlockedShinies, 0, 80) &&
+        isValidGuildUpgrades(data.guildUpgrades) &&
+        (!('pokemonUpgrades' in data) || isValidPokemonUpgrades(data.pokemonUpgrades)) &&
+        (!('pokemonScores' in data) || isValidPokemonScores(data.pokemonScores)) &&
+        (!('unlockedSkins' in data) || isValidStringList(data.unlockedSkins, 0, 150)) &&
+        (!('selectedSkins' in data) || isValidSelectedSkins(data.selectedSkins)) &&
+        isValidStringList(data.discoveredDexIds, 0, 220) &&
+        (!('arceusGachaResetV1' in data) || data.arceusGachaResetV1 is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRankingEntry(data) {
+      return data.keys().hasAll([
+          'userId',
+          'playerName',
+          'score',
+          'wave',
+          'koCount',
+          'durationSec',
+          'starterId',
+          'starterDexId',
+          'pokemonType',
+          'isShiny',
+          'weekKey',
+          'isPublic',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'playerName',
+          'score',
+          'wave',
+          'koCount',
+          'durationSec',
+          'starterId',
+          'starterDexId',
+          'pokemonType',
+          'isShiny',
+          'weekKey',
+          'isPublic',
+          'createdAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        isValidId(data.userId) &&
+        isValidString(data.playerName, 1, 32) &&
+        isValidNonNegNumber(data.score, 50000000) &&
+        isValidNonNegNumber(data.wave, 150) &&
+        isValidNonNegNumber(data.koCount, 500000) &&
+        isValidNonNegNumber(data.durationSec, 86400) &&
+        isValidString(data.starterId, 1, 24) &&
+        data.starterId.matches('^[a-z0-9_]+$') &&
+        isValidString(data.starterDexId, 4, 4) &&
+        data.starterDexId.matches('^[0-9]{4}$') &&
+        isValidPokemonType(data.pokemonType) &&
+        data.isShiny is bool &&
+        isValidString(data.weekKey, 8, 8) &&
+        data.weekKey.matches('^[0-9]{4}-W[0-9]{2}$') &&
+        data.isPublic == true &&
+        data.createdAt == request.time;
+    }
+
+    function isValidPvpVictoryEntry(data) {
+      return data.keys().hasAll([
+          'userId',
+          'playerName',
+          'roundWins',
+          'totalRounds',
+          'koCount',
+          'durationSec',
+          'starterId',
+          'starterDexId',
+          'pokemonType',
+          'isShiny',
+          'weekKey',
+          'isPublic',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'playerName',
+          'roundWins',
+          'totalRounds',
+          'koCount',
+          'durationSec',
+          'starterId',
+          'starterDexId',
+          'pokemonType',
+          'isShiny',
+          'weekKey',
+          'isPublic',
+          'createdAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        isValidId(data.userId) &&
+        isValidString(data.playerName, 1, 32) &&
+        data.roundWins is int && data.roundWins >= 1 && data.roundWins <= 7 &&
+        data.totalRounds is int && data.totalRounds >= 1 && data.totalRounds <= 7 &&
+        data.roundWins <= data.totalRounds &&
+        isValidNonNegNumber(data.koCount, 50) &&
+        isValidNonNegNumber(data.durationSec, 3600) &&
+        isValidString(data.starterId, 1, 24) &&
+        data.starterId.matches('^[a-z0-9_]+$') &&
+        isValidString(data.starterDexId, 4, 4) &&
+        data.starterDexId.matches('^[0-9]{4}$') &&
+        isValidPokemonType(data.pokemonType) &&
+        data.isShiny is bool &&
+        isValidString(data.weekKey, 8, 8) &&
+        data.weekKey.matches('^[0-9]{4}-W[0-9]{2}$') &&
+        data.isPublic == true &&
+        data.createdAt == request.time;
+    }
+
+    // ==================== COLLECTION: /players/{userId} ====================
+    match /players/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidPlayerProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidPlayerProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Sync progress, score-to-coins conversion, shop unlocks, per-Pokémon training, skins, or displayName
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'coinsBank',
+            'unconvertedScore',
+            'totalScoreEarned',
+            'bestScore',
+            'bestWave',
+            'bestKo',
+            'bestTimeSec',
+            'totalRuns',
+            'totalKo',
+            'totalBossesDefeated',
+            'victoriesCount',
+            'unlockedAchievements',
+            'selectedStarter',
+            'selectedShiny',
+            'unlockedStarters',
+            'unlockedShinies',
+            'guildUpgrades',
+            'pokemonUpgrades',
+            'pokemonScores',
+            'unlockedSkins',
+            'selectedSkins',
+            'discoveredDexIds',
+            'arceusGachaResetV1',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // ==================== COLLECTION: /rankings/{entryId} ====================
+    match /rankings/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(entryId) &&
+        isValidRankingEntry(incoming());
+
+      // Immutable leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
+      allow update: if false;
+      allow delete: if isVerified() &&
+        isValidId(entryId) &&
+        existing().wave > 150 &&
+        (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== COLLECTION: /arena_rankings/{entryId} ====================
+    match /arena_rankings/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(entryId) &&
+        isValidRankingEntry(incoming());
+
+      // Immutable Arena leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
+      allow update: if false;
+      allow delete: if isVerified() &&
+        isValidId(entryId) &&
+        existing().wave > 150 &&
+        (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== COLLECTION: /td_rankings/{entryId} ====================
+    match /td_rankings/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(entryId) &&
+        isValidRankingEntry(incoming());
+
+      // Immutable Defesa do Ovo leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
+      allow update: if false;
+      allow delete: if isVerified() &&
+        isValidId(entryId) &&
+        existing().wave > 150 &&
+        (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // ==================== COLLECTION: /pvp_rankings/{entryId} ====================
+    match /pvp_rankings/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(entryId) &&
+        isValidPvpVictoryEntry(incoming());
+
+      // Immutable PvP victory records
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,252 @@
+/**
+ * Phase 0 TDD Security Test Specification for Masmorra de Ondas Firestore Rules.
+ * Verifies all "Dirty Dozen" adversarial payloads are rejected by firestore.rules.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  targetPath: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  authUid: string | null;
+  emailVerified: boolean;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED';
+}
+
+export const DIRTY_DOZEN_TESTS: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Identity Spoofing on Player Create',
+    targetPath: 'players/userB',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userB', displayName: 'Spoofer' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Shadow Field Injection on Player Create',
+    targetPath: 'players/userA',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userA', isAdmin: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Cross-User Profile Read',
+    targetPath: 'players/userB',
+    operation: 'get',
+    authUid: 'userA',
+    emailVerified: true,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Blanket Profile Listing',
+    targetPath: 'players',
+    operation: 'list',
+    authUid: 'userA',
+    emailVerified: true,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Immutable createdAt Tampering',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Client Timestamp Forgery on Ranking Create',
+    targetPath: 'rankings/rank_1',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      userId: 'userA',
+      playerName: 'Ash',
+      score: 1200,
+      wave: 4,
+      koCount: 40,
+      durationSec: 95,
+      starterId: 'pikachu',
+      starterDexId: '0025',
+      pokemonType: 'electric',
+      isShiny: false,
+      weekKey: '2026-W47',
+      isPublic: true,
+      createdAt: '2025-01-01T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Unverified Email Write Blocked',
+    targetPath: 'rankings/rank_2',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: false,
+    payload: { userId: 'userA', score: 500, isPublic: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Ranking Author Spoofing',
+    targetPath: 'rankings/rank_3',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userB', playerName: 'Fake', score: 9000, isPublic: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Immutable Ranking Score Tampering',
+    targetPath: 'rankings/rank_1',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { score: 9999999 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Invalid Pokemon Type Poisoning',
+    targetPath: 'rankings/rank_4',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userA', pokemonType: 'godmode', isPublic: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Denial-of-Wallet Oversized String/Array',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { displayName: 'A'.repeat(500) },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Path ID Poisoning',
+    targetPath: 'rankings/bad$$id..junk',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userA', isPublic: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 13,
+    name: 'Shadow Starter Key Injection in pokemonUpgrades',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      pokemonUpgrades: {
+        mewtwo: { vitality: 5, power: 5, agility: 5, magnet: 4, fortune: 4 },
+      },
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Per-Pokemon Training Value Poisoning',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      pokemonUpgrades: {
+        pikachu: { vitality: 99, power: 5, agility: 5, magnet: 4, fortune: 4 },
+      },
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 15,
+    name: 'Invalid Starter Key / Negative Score Poisoning in pokemonScores',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      pokemonScores: {
+        mewtwo: 99999,
+        pikachu: -500,
+      },
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'Denial-of-Wallet Oversized unlockedSkins Array',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      unlockedSkins: Array.from({ length: 65 }, (_, i) => `skin_${i}`),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 17,
+    name: 'Invalid Skin ID Pattern / Shadow Key in selectedSkins',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      selectedSkins: {
+        pikachu: '../evil$$skin',
+        mewtwo: 'mega_gengar',
+      },
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 18,
+    name: 'Denial-of-Wallet Oversized discoveredDexIds Array',
+    targetPath: 'players/userA',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: {
+      discoveredDexIds: Array.from({ length: 125 }, (_, i) => String(i + 1).padStart(4, '0')),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 19,
+    name: 'Arena Ranking Author Spoofing',
+    targetPath: 'arena_rankings/arena_1',
+    operation: 'create',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { userId: 'userB', playerName: 'Fake', score: 9000, isPublic: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 20,
+    name: 'Immutable Arena Ranking Score Tampering',
+    targetPath: 'arena_rankings/arena_1',
+    operation: 'update',
+    authUid: 'userA',
+    emailVerified: true,
+    payload: { score: 9999999 },
+    expected: 'PERMISSION_DENIED',
+  },
+];
