@@ -51,6 +51,7 @@ import {
 } from './mapObstacles';
 import { spriteCollab } from './spriteLoader';
 import { getPokemonUpgrades, resolveStarterVisual } from './storage';
+import { getUploadedBerrySprite } from './uploadedIconSheets';
 import {
   ActiveSuperEffect,
   ArceusBeamElement,
@@ -195,6 +196,77 @@ interface EnemyEntity {
   sirenExposureTimer?: number;
   attackSlowTimer?: number;
   absolMarkedTimer?: number;
+  bossSuperCounter?: number;
+  bossInvulnTimer?: number;
+  bossHidden?: boolean;
+  bossVolcaronaStacks?: number;
+  bossGiratinaHitCounter?: number;
+  bossLastArceusElement?: ArceusBeamElement | null;
+}
+
+const PLAYABLE_BOSS_STARTER_MAP: Record<string, StarterId> = {
+  gengar_boss: 'gengar',
+  dragonite_boss: 'dratini',
+  tyranitar_boss: 'tyranitar',
+  mewtwo_boss: 'mewtwo',
+  zoroark_boss: 'zorua',
+  volcarona_boss: 'volcarona',
+  hydreigon_boss: 'hydreigon',
+  giratina_boss: 'giratina',
+  arceus_boss: 'arceus',
+};
+
+interface BossActiveSuper {
+  ownerId: number;
+  starterId: StarterId;
+  effect: ActiveSuperEffect;
+  attackType: CombatTypeId;
+  fallbackX: number;
+  fallbackY: number;
+  hitPlayerOnce?: boolean;
+  playerHitCooldown?: number;
+  telegraphDelay?: number;
+  telegraphMaxDelay?: number;
+  telegraphAngle?: number;
+  telegraphColor?: string;
+}
+
+interface SuperActivationScreenParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  kind: 'spark' | 'star' | 'streak';
+  angle: number;
+  spin: number;
+}
+
+interface SuperActivationOverlayState {
+  timer: number;
+  maxTimer: number;
+  moveName: string;
+  pokemonName: string;
+  primaryColor: string;
+  accentColor: string;
+  dexId: string;
+  pokeApiSpriteId?: number;
+  fallbackColor: string;
+  isShiny: boolean;
+  originWorldX: number;
+  originWorldY: number;
+  particles: SuperActivationScreenParticle[];
+  speedLines: Array<{
+    angle: number;
+    lengthFrac: number;
+    width: number;
+    offset: number;
+    alpha: number;
+  }>;
 }
 
 interface RemoteAllyEntity {
@@ -313,6 +385,11 @@ interface EnemyProjectile {
   life: number;
   inflictsBurn?: boolean;
   kind?: 'orb' | 'electric';
+  visualKind?: ProjectileVisualKind;
+  spinAngle?: number;
+  splashRadius?: number;
+  volcaronaOwnerId?: number;
+  passesObstacles?: boolean;
   attackType?: CombatTypeId;
 }
 
@@ -628,6 +705,7 @@ export class DungeonWaveEngine {
   private dashVy = 0;
   private superCharge = 0;
   private superReadyNotified = false;
+  private superActivationFx: SuperActivationOverlayState | null = null;
   private dittoTransformId: StarterId | null = null;
   private dittoTransformTimer = 0;
   private dittoTransformMaxTimer = 50;
@@ -774,6 +852,7 @@ export class DungeonWaveEngine {
   private recentDamageBucket = 0;
   private recentHitAvg = 0;
   private activeSupers: ActiveSuperEffect[] = [];
+  private bossSupers: BossActiveSuper[] = [];
   private obstacles: MapObstacle[] = [];
   private mistParticles: MistParticle[] = [];
   private mistSpriteCache = new Map<string, HTMLCanvasElement[]>();
@@ -1280,6 +1359,8 @@ export class DungeonWaveEngine {
     this.recentDamageBucket = 0;
     this.recentHitAvg = 0;
     this.activeSupers = [];
+    this.bossSupers = [];
+    this.superActivationFx = null;
     this.storyChapterIndex = 0;
     this.storyPhase = 'find_pokeball';
     this.storyKillsInChapter = 0;
@@ -1462,6 +1543,8 @@ export class DungeonWaveEngine {
     this.pickups = [];
     this.meteors = [];
     this.activeSupers = [];
+    this.bossSupers = [];
+    this.superActivationFx = null;
     this.arenaHazards = [];
     this.groundPatches = [];
     this.spawnAccum = 0;
@@ -1716,6 +1799,16 @@ export class DungeonWaveEngine {
       );
       this.spawnRing(this.px, this.py, '#E879F9', 68);
       this.spawnBurst(this.px, this.py, '#F0ABFC', 18);
+      this.triggerSuperActivationFx(
+        `TRANSFORMAR: ${picked.name.toUpperCase()}!`,
+        'Ditto',
+        '#E879F9',
+        '#FDE047',
+        picked.dexId,
+        picked.pokeApiSpriteId,
+        this.activeVisualColor,
+        this.isShinyRun
+      );
       soundEngine.playSuperCast(picked.pokemonType);
       this.triggerShake(4.8, 0.18);
       this.emitHud(true);
@@ -1737,6 +1830,16 @@ export class DungeonWaveEngine {
         1.26
       );
       this.spawnRing(this.px, this.py, effStarter.typeColor, 46);
+      this.triggerSuperActivationFx(
+        `${effStarter.superMoveName.toUpperCase()}!`,
+        this.activeDisplayName || effStarter.name,
+        effStarter.typeColor,
+        '#FFFFFF',
+        this.activeVisualDexId,
+        this.activePokeApiSpriteId,
+        this.activeVisualColor,
+        this.isShinyRun
+      );
       soundEngine.playSuperCast(effStarter.pokemonType);
     }
 
@@ -2405,6 +2508,16 @@ export class DungeonWaveEngine {
         this.spawnRing(this.px, this.py, meta.color, 58);
         this.spawnBurst(this.px, this.py, meta.color, 14);
         this.addDamageNumber(this.px, this.py - 42, meta.label, meta.color, 1.24);
+        this.triggerSuperActivationFx(
+          meta.label,
+          this.activeDisplayName || 'Arceus',
+          meta.color,
+          '#FEF08A',
+          this.activeVisualDexId,
+          this.activePokeApiSpriteId,
+          this.activeVisualColor,
+          this.isShinyRun
+        );
 
         // Grass beam immediately channels restorative vitality into Arceus
         if (element === 'grass') {
@@ -2820,6 +2933,16 @@ export class DungeonWaveEngine {
           });
           this.addDamageNumber(this.px, this.py - 38, 'GYARADOS! HIPER RAIO!', '#38BDF8', 1.38);
           this.spawnRing(this.px, this.py, '#38BDF8', 110);
+          this.triggerSuperActivationFx(
+            'GYARADOS! HIPER RAIO!',
+            'Gyarados',
+            '#38BDF8',
+            '#FDE047',
+            '0130',
+            130,
+            this.isShinyRun ? '#EF4444' : '#38BDF8',
+            this.isShinyRun
+          );
           soundEngine.playSuperReady();
           this.triggerShake(10.5, 0.35);
         } else {
@@ -4857,6 +4980,7 @@ export class DungeonWaveEngine {
       this.updateAutoMoves(dt);
     }
     this.updateSuperEffects(dt);
+    this.updateBossSupers(dt);
     this.updateProjectiles(dt);
     this.updateEnemyProjectiles(dt);
     this.updateMeteors(dt);
@@ -7791,9 +7915,30 @@ export class DungeonWaveEngine {
         }
       }
 
+      // Volcarona Boss Scorching Sun melts incoming player projectiles just like playable Volcarona!
+      let meltedByBossSun = false;
+      for (const bs of this.bossSupers) {
+        if (bs.effect.kind === 'scorching_sun' && bs.effect.timer > 0) {
+          const owner = this.enemies.find((en) => en.id === bs.ownerId);
+          const sx = owner ? owner.x : bs.fallbackX;
+          const sy = owner ? owner.y : bs.fallbackY;
+          if (Math.hypot(p.x - sx, p.y - sy) <= bs.effect.radius + p.radius) {
+            bs.effect.meltFlash = 1;
+            this.spawnBurst(p.x, p.y, '#FB923C', 5);
+            meltedByBossSun = true;
+            break;
+          }
+        }
+      }
+      if (meltedByBossSun) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
       let removed = false;
       for (const e of this.enemies) {
         if (p.hitIds.has(e.id)) continue;
+        if (e.bossInvulnTimer && e.bossInvulnTimer > 0) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) < e.archetype.radius + p.radius) {
           p.hitIds.add(e.id);
           if (p.slowOnHit) {
@@ -9951,12 +10096,26 @@ export class DungeonWaveEngine {
         continue;
       }
 
+      if (ep.visualKind) {
+        ep.spinAngle = (ep.spinAngle ?? 0) + dt * 10;
+      }
+
       // Dense forest perimeter & solid rocks/trees block enemy projectiles (player cover!)
       if (
         this.isOutsidePlayableBounds(ep.x, ep.y, 8) ||
-        findObstacleHitByCircle(ep.x, ep.y, ep.radius, this.obstacles, 2) !== null
+        (!ep.passesObstacles &&
+          findObstacleHitByCircle(ep.x, ep.y, ep.radius, this.obstacles, 2) !== null)
       ) {
         this.spawnBurst(ep.x, ep.y, ep.color, 4);
+        if (ep.splashRadius && ep.splashRadius > 0) {
+          this.spawnRing(ep.x, ep.y, ep.color, ep.splashRadius * 0.85);
+          if (!isShadowDiving && Math.hypot(ep.x - this.px, ep.y - this.py) <= ep.splashRadius) {
+            const dealt = this.hurtPlayer(Math.max(4, Math.round(ep.damage * 0.72)), ep.attackType);
+            if (ep.inflictsBurn && dealt) {
+              this.applyBurnToPlayer(4.0, Math.max(3, Math.round(ep.damage * 0.22)));
+            }
+          }
+        }
         this.enemyProjectiles.splice(i, 1);
         continue;
       }
@@ -9965,6 +10124,16 @@ export class DungeonWaveEngine {
         const dealt = this.hurtPlayer(ep.damage, ep.attackType);
         if (ep.inflictsBurn && dealt) {
           this.applyBurnToPlayer(4.2, Math.max(3, Math.round(ep.damage * 0.24)));
+        }
+        if (ep.splashRadius && ep.splashRadius > 0) {
+          this.spawnRing(ep.x, ep.y, ep.color, ep.splashRadius * 0.85);
+          this.spawnBurst(ep.x, ep.y, ep.color, 6);
+        }
+        if (ep.volcaronaOwnerId && dealt) {
+          const owner = this.enemies.find((en) => en.id === ep.volcaronaOwnerId);
+          if (owner) {
+            owner.bossVolcaronaStacks = Math.min(3, (owner.bossVolcaronaStacks ?? 0) + 1);
+          }
         }
         this.enemyProjectiles.splice(i, 1);
       }
@@ -10289,6 +10458,12 @@ export class DungeonWaveEngine {
       if (e.absolMarkedTimer && e.absolMarkedTimer > 0) {
         e.absolMarkedTimer = Math.max(0, e.absolMarkedTimer - dt);
       }
+      if (e.bossInvulnTimer && e.bossInvulnTimer > 0) {
+        e.bossInvulnTimer = Math.max(0, e.bossInvulnTimer - dt);
+        if (e.bossInvulnTimer <= 0) {
+          e.bossHidden = false;
+        }
+      }
 
       // Process elemental status effects (Burn, Paralyze, Freeze, Poison)
       if (e.burnTimer > 0) {
@@ -10582,6 +10757,7 @@ export class DungeonWaveEngine {
         e.confuseTimer <= 0 &&
         !(e.hypnotizedTimer && e.hypnotizedTimer > 0) &&
         !(e.levitateTimer && e.levitateTimer > 0) &&
+        !(e.bossInvulnTimer && e.bossInvulnTimer > 0) &&
         !isWindingDash &&
         !isDashing
       ) {
@@ -10747,7 +10923,11 @@ export class DungeonWaveEngine {
       const pdy = this.py - e.y;
       const contactR = e.archetype.radius + 14;
       // Armed Voltorb/Electrode deals its damage via the telegraphed blast rather than instant melee double-hit
-      if (pdx * pdx + pdy * pdy < contactR * contactR && !(e.archetype.isExploder && e.fuseTimer > 0)) {
+      if (
+        !e.bossHidden &&
+        pdx * pdx + pdy * pdy < contactR * contactR &&
+        !(e.archetype.isExploder && e.fuseTimer > 0)
+      ) {
         const contactDmg = this.computeEnemyDamage(e, 1);
         const dealt = this.hurtPlayer(contactDmg, e.archetype.pokemonType);
         if (e.archetype.inflictsBurn && dealt) {
@@ -10880,6 +11060,25 @@ export class DungeonWaveEngine {
     const bossDmg = this.computeEnemyDamage(e, 0.8);
 
     if (e.archetype.isBoss) {
+      const playableCounterpart = PLAYABLE_BOSS_STARTER_MAP[e.archetype.id];
+      if (playableCounterpart) {
+        e.bossSuperCounter = (e.bossSuperCounter ?? 0) + 1;
+        const superCadence = e.hp < e.maxHp * 0.5 ? 2 : 3;
+        const hasOwnActiveSuper = this.bossSupers.some((bs) => bs.ownerId === e.id);
+        if (!hasOwnActiveSuper && e.bossSuperCounter >= superCadence) {
+          e.bossSuperCounter = 0;
+          this.triggerBossPlayableSuper(e, playableCounterpart, baseAngle, aimTarget);
+        } else {
+          this.fireBossPlayableBasicAttack(e, playableCounterpart, baseAngle, aimTarget);
+        }
+        for (let k = prevHazardCount; k < this.arenaHazards.length; k++) {
+          if (!this.arenaHazards[k].attackType) {
+            this.arenaHazards[k].attackType = e.archetype.pokemonType;
+          }
+        }
+        return;
+      }
+
       const bossBurns = Boolean(e.archetype.inflictsBurn);
       const pushBossOrb = (angle: number, speed: number, color: string, radius = 9, life = 2.6) => {
         this.enemyProjectiles.push({
@@ -12762,6 +12961,935 @@ export class DungeonWaveEngine {
     }
   }
 
+  private fireBossPlayableBasicAttack(
+    e: EnemyEntity,
+    starterId: StarterId,
+    baseAngle: number,
+    aimTarget: { x: number; y: number }
+  ): void {
+    const baseDmg = this.computeEnemyDamage(e, 0.85);
+    const isEnraged = e.hp < e.maxHp * 0.5;
+    const isShadowDiving =
+      this.isPlayerShadowDiving() ||
+      this.isPlayerSwooping() ||
+      this.isPlayerZoruaDashing() ||
+      this.isPlayerGacha2Invulnerable() ||
+      this.weavileStealthTimer > 0;
+
+    const pushBossPlayableVolley = (
+      count: number,
+      spread: number,
+      speed: number,
+      opts: {
+        visualKind: ProjectileVisualKind;
+        radius: number;
+        damage: number;
+        color: string;
+        life: number;
+        splashRadius?: number;
+        inflictsBurn?: boolean;
+        passesObstacles?: boolean;
+        volcaronaOwnerId?: number;
+        attackType: CombatTypeId;
+      }
+    ) => {
+      for (let k = 0; k < count; k++) {
+        const offset = count === 1 ? 0 : (k - (count - 1) * 0.5) * spread;
+        const a = baseAngle + offset;
+        this.enemyProjectiles.push({
+          x: e.x + Math.cos(a) * (e.archetype.radius * 0.6),
+          y: e.y + Math.sin(a) * (e.archetype.radius * 0.6),
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed,
+          radius: opts.radius,
+          damage: opts.damage,
+          color: opts.color,
+          life: opts.life,
+          inflictsBurn: opts.inflictsBurn,
+          visualKind: opts.visualKind,
+          spinAngle: a,
+          splashRadius: opts.splashRadius,
+          passesObstacles: opts.passesObstacles,
+          volcaronaOwnerId: opts.volcaronaOwnerId,
+          attackType: opts.attackType,
+        });
+      }
+    };
+
+    switch (starterId) {
+      case 'gengar': {
+        // Bola Sombria: same ghost projectile & shadow splash as playable Gengar
+        pushBossPlayableVolley(isEnraged ? 2 : 1, 0.26, 325, {
+          visualKind: 'ghost',
+          radius: 13,
+          damage: baseDmg,
+          color: '#A855F7',
+          life: 2.1,
+          splashRadius: 44,
+          passesObstacles: true,
+          attackType: 'ghost',
+        });
+        soundEngine.playAttack('aura');
+        break;
+      }
+
+      case 'dratini': {
+        // Dragonite Guardião uses Dratini's signature Sopro do Dragão!
+        pushBossPlayableVolley(isEnraged ? 2 : 1, 0.22, 355, {
+          visualKind: 'dragon',
+          radius: 13,
+          damage: baseDmg,
+          color: '#818CF8',
+          life: 2.0,
+          splashRadius: 52,
+          attackType: 'dragon',
+        });
+        soundEngine.playAttack('fire');
+        break;
+      }
+
+      case 'tyranitar': {
+        // Esmagar Rocha: ferocious rock cleave + 3 rock shards in cone
+        const slashRange = 112;
+        this.meleeSlashes.push({
+          x: e.x,
+          y: e.y,
+          angle: baseAngle,
+          range: slashRange,
+          halfArc: 1.35,
+          sweepDir: (e.attackCycle++ & 1) === 0 ? 1 : -1,
+          isCross: false,
+          life: 0.22,
+          maxLife: 0.22,
+          style: 'sandile_claw',
+          isRemote: true,
+        });
+        const dx = this.px - e.x;
+        const dy = this.py - e.y;
+        const dist = Math.hypot(dx, dy);
+        if (!isShadowDiving && dist <= slashRange + 16) {
+          const angDiff = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - baseAngle), Math.cos(Math.atan2(dy, dx) - baseAngle)));
+          if (angDiff <= 1.35) {
+            this.hurtPlayer(Math.round(baseDmg * 1.1), 'ground');
+          }
+        }
+        pushBossPlayableVolley(3, 0.28, 345, {
+          visualKind: 'mud_splat',
+          radius: 8,
+          damage: Math.max(5, Math.round(baseDmg * 0.65)),
+          color: '#A8A29E',
+          life: 1.15,
+          splashRadius: 20,
+          attackType: 'ground',
+        });
+        soundEngine.playAttack('ground');
+        break;
+      }
+
+      case 'mewtwo': {
+        // Golpe Psíquico: fast psychic spheres exploding in AoE
+        pushBossPlayableVolley(isEnraged ? 2 : 1, 0.16, 420, {
+          visualKind: 'psychic',
+          radius: 12,
+          damage: Math.round(baseDmg * 1.1),
+          color: '#D8B4FE',
+          life: 1.85,
+          splashRadius: 54,
+          attackType: 'psychic',
+        });
+        soundEngine.playAttack('psychic');
+        break;
+      }
+
+      case 'zorua': {
+        // Zoroark Alfa uses Zorua's agile twin Bolas das Sombras!
+        pushBossPlayableVolley(2, 0.16, 395, {
+          visualKind: 'ghost',
+          radius: 11,
+          damage: Math.round(baseDmg * 0.85),
+          color: '#E11D48',
+          life: 1.75,
+          passesObstacles: true,
+          attackType: 'dark',
+        });
+        soundEngine.playAttack('aura');
+        break;
+      }
+
+      case 'volcarona': {
+        // Dança das Chamas: fire rings boosting Volcarona's own attack up to 3x on hit
+        const stackMult = 1 + (e.bossVolcaronaStacks ?? 0) * 0.14;
+        pushBossPlayableVolley(isEnraged ? 2 : 1, 0.22, 365, {
+          visualKind: 'fire',
+          radius: 11,
+          damage: Math.round(baseDmg * stackMult),
+          color: '#FB923C',
+          life: 1.85,
+          splashRadius: 28,
+          inflictsBurn: true,
+          volcaronaOwnerId: e.id,
+          attackType: 'fire',
+        });
+        soundEngine.playAttack('fire');
+        break;
+      }
+
+      case 'hydreigon': {
+        // Pulso Sombrio Triplo: 3 simultaneous fan projectiles (one per head)
+        pushBossPlayableVolley(3, 0.26, 385, {
+          visualKind: 'dark',
+          radius: 9,
+          damage: Math.round(baseDmg * 0.78),
+          color: '#9333EA',
+          life: 1.85,
+          attackType: 'dark',
+        });
+        soundEngine.playAttack('dark');
+        break;
+      }
+
+      case 'giratina': {
+        // Garra Dimensional: wide dark slash; every 3rd hit opens a rift and teleports near/behind target!
+        e.bossGiratinaHitCounter = ((e.bossGiratinaHitCounter ?? 0) + 1) % 3;
+        if (e.bossGiratinaHitCounter === 0) {
+          const behindAngle = Math.atan2(aimTarget.y - e.y, aimTarget.x - e.x);
+          const rawTx = aimTarget.x + Math.cos(behindAngle) * (e.archetype.radius + 54);
+          const rawTy = aimTarget.y + Math.sin(behindAngle) * (e.archetype.radius + 54);
+          const clamped = this.clampToPlayableBounds(rawTx, rawTy, e.archetype.radius + 14);
+          const resolved = resolveCircleAgainstObstacles(clamped.x, clamped.y, e.archetype.radius, this.obstacles);
+          this.spawnRing(e.x, e.y, '#DC2626', 44);
+          e.x = resolved.x;
+          e.y = resolved.y;
+          this.spawnRing(e.x, e.y, '#FACC15', 52);
+          baseAngle = Math.atan2(aimTarget.y - e.y, aimTarget.x - e.x);
+        }
+        const slashRange = 122;
+        this.meleeSlashes.push({
+          x: e.x,
+          y: e.y,
+          angle: baseAngle,
+          range: slashRange,
+          halfArc: 1.56,
+          sweepDir: (e.attackCycle++ & 1) === 0 ? 1 : -1,
+          isCross: false,
+          life: 0.22,
+          maxLife: 0.22,
+          style: 'ceruledge',
+          isShiny: true,
+          isRemote: true,
+        });
+        const dx = this.px - e.x;
+        const dy = this.py - e.y;
+        const dist = Math.hypot(dx, dy);
+        if (!isShadowDiving && dist <= slashRange + 16) {
+          const angDiff = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - baseAngle), Math.cos(Math.atan2(dy, dx) - baseAngle)));
+          if (angDiff <= 1.56) {
+            this.hurtPlayer(Math.round(baseDmg * 1.15), 'ghost');
+          }
+        }
+        // Accompanied by a dimensional claw wave so Giratina pressures mid-range too
+        pushBossPlayableVolley(1, 0, 390, {
+          visualKind: 'dark',
+          radius: 11,
+          damage: Math.round(baseDmg * 0.85),
+          color: '#DC2626',
+          life: 1.25,
+          attackType: 'ghost',
+        });
+        soundEngine.playAttack('ghost');
+        break;
+      }
+
+      case 'arceus': {
+        // Esfera de Luz: pure single radiant light orb with golden splash
+        pushBossPlayableVolley(1, 0, 425, {
+          visualKind: 'light_orb',
+          radius: 12,
+          damage: Math.round(baseDmg * 1.1),
+          color: '#FEF9C3',
+          life: 2.15,
+          splashRadius: 38,
+          attackType: 'normal',
+        });
+        soundEngine.playAttack('light');
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private triggerBossPlayableSuper(
+    e: EnemyEntity,
+    starterId: StarterId,
+    baseAngle: number,
+    aimTarget: { x: number; y: number }
+  ): void {
+    const superDmg = this.computeEnemyDamage(e, 1.15);
+    const lim = this.worldHalf - 85;
+    const clampPt = (x: number, y: number) => this.clampToPlayableBounds(x, y, 72);
+
+    switch (starterId) {
+      case 'gengar': {
+        // Mergulho Sombrio (Shadow Dive)
+        const diveDur = 2.4;
+        e.bossInvulnTimer = diveDur;
+        e.bossHidden = true;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'ghost',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'shadow_dive',
+            timer: diveDur,
+            maxTimer: diveDur,
+            auraRadius: 118,
+            tickAccum: 0,
+            damagePerTick: Math.max(5, Math.round(superDmg * 0.42)),
+            resurfaceDamage: Math.round(superDmg * 1.15),
+          },
+        });
+        this.spawnBurst(e.x, e.y, '#A855F7', 14);
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'MERGULHO SOMBRIO!', '#C084FC', 1.18);
+        soundEngine.playAttack('aura');
+        break;
+      }
+
+      case 'dratini': {
+        // Mega Meteoro do Dragão (Dragonite Boss using Dratini's Super!)
+        const mainPos = clampPt(aimTarget.x, aimTarget.y);
+        const mainDelay = 0.85;
+        const meteors: Array<{
+          x: number;
+          y: number;
+          radius: number;
+          delay: number;
+          maxDelay: number;
+          damage: number;
+          isMain: boolean;
+          impacted: boolean;
+          craterLife: number;
+          craterMaxLife: number;
+        }> = [
+          {
+            x: mainPos.x,
+            y: mainPos.y,
+            radius: 145,
+            delay: mainDelay,
+            maxDelay: mainDelay,
+            damage: Math.round(superDmg * 1.2),
+            isMain: true,
+            impacted: false,
+            craterLife: 0,
+            craterMaxLife: 1.2,
+          },
+        ];
+        for (let i = 0; i < 4; i++) {
+          const a = baseAngle + i * (Math.PI * 0.5) + 0.35;
+          const dist = 108 + (i % 2) * 32;
+          const fp = clampPt(mainPos.x + Math.cos(a) * dist, mainPos.y + Math.sin(a) * dist);
+          const dly = 1.05 + i * 0.13;
+          meteors.push({
+            x: fp.x,
+            y: fp.y,
+            radius: 78,
+            delay: dly,
+            maxDelay: dly,
+            damage: Math.round(superDmg * 0.82),
+            isMain: false,
+            impacted: false,
+            craterLife: 0,
+            craterMaxLife: 0.9,
+          });
+        }
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'dragon',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'mega_dragon_meteor',
+            meteors,
+          },
+        });
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'MEGA METEORO DO DRAGÃO!', '#818CF8', 1.2);
+        soundEngine.playAttack('fire');
+        this.triggerShake(4.8, 0.2);
+        break;
+      }
+
+      case 'tyranitar': {
+        // Colapso Montanhoso: 8 giant boulders converge inward around the player
+        const center = clampPt(aimTarget.x, aimTarget.y);
+        const boulders = [];
+        const ringR = 230;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          const sx = Math.max(-lim, Math.min(lim, center.x + Math.cos(a) * ringR));
+          const sy = Math.max(-lim, Math.min(lim, center.y + Math.sin(a) * ringR));
+          boulders.push({ startX: sx, startY: sy, x: sx, y: sy, radius: 24, hitIds: new Set<number>() });
+        }
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'ground',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'mountain_collapse',
+            centerX: center.x,
+            centerY: center.y,
+            timer: 1.45,
+            maxTimer: 1.45,
+            damage: Math.round(superDmg * 1.15),
+            boulders,
+            crushed: false,
+          },
+        });
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'COLAPSO MONTANHOSO!', '#84CC16', 1.2);
+        soundEngine.playAttack('ground');
+        this.triggerShake(6.5, 0.24);
+        break;
+      }
+
+      case 'mewtwo': {
+        // Colapso Telecinético: psychic dome pulling player slightly, then slamming down
+        const center = clampPt(aimTarget.x, aimTarget.y);
+        const domeDur = 1.75;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'psychic',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'telekinetic_collapse',
+            x: center.x,
+            y: center.y,
+            radius: 205,
+            timer: domeDur,
+            maxTimer: domeDur,
+            damage: Math.round(superDmg * 1.28),
+            slammed: false,
+            slamLife: 0.55,
+            slamMaxLife: 0.55,
+            caughtEnemyIds: new Set<number>(),
+          },
+        });
+        this.addDamageNumber(center.x, center.y - 34, 'COLAPSO TELECINÉTICO!', '#E879F9', 1.24);
+        soundEngine.playAttack('psychic');
+        this.triggerShake(5.5, 0.22);
+        break;
+      }
+
+      case 'zorua': {
+        // Zoroark Alfa uses Zorua's Mega Investida Sombria!
+        const dashDur = 0.46;
+        const dashSpeed = 820;
+        e.bossInvulnTimer = dashDur + 0.1;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'dark',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'zorua_mega_dash',
+            timer: dashDur,
+            maxTimer: dashDur,
+            vx: Math.cos(baseAngle) * dashSpeed,
+            vy: Math.sin(baseAngle) * dashSpeed,
+            angle: baseAngle,
+            hitRadius: 42,
+            damage: Math.round(superDmg * 1.15),
+            hitIds: new Set<number>(),
+            trail: [{ x: e.x, y: e.y }],
+            isShiny: Boolean(e.archetype.isShiny),
+          },
+        });
+        this.spawnRing(e.x, e.y, '#E11D48', 54);
+        this.spawnBurst(e.x, e.y, '#FB7185', 14);
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'MEGA INVESTIDA SOMBRIA!', '#FB7185', 1.18);
+        soundEngine.playDash();
+        this.triggerShake(5.5, 0.2);
+        break;
+      }
+
+      case 'volcarona': {
+        // Sol Escaldante: transforms into a miniature sun burning nearby & melting player projectiles!
+        const dur = 3.6;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'fire',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'scorching_sun',
+            radius: 158,
+            timer: dur,
+            maxTimer: dur,
+            tickAccum: 0,
+            damagePerTick: Math.max(5, Math.round(superDmg * 0.38)),
+            meltFlash: 0,
+          },
+        });
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'SOL ESCALDANTE!', '#FACC15', 1.2);
+        soundEngine.playAttack('fire');
+        this.triggerShake(5.2, 0.22);
+        break;
+      }
+
+      case 'hydreigon': {
+        // Caos Destrutivo 360°: 3 giant rotating beams sweeping the arena
+        const dur = 3.0;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'dark',
+          fallbackX: e.x,
+          fallbackY: e.y,
+          effect: {
+            kind: 'chaos_beams',
+            angle: baseAngle + 0.45,
+            spinSpeed: 1.55,
+            length: 390,
+            halfWidth: 18,
+            timer: dur,
+            maxTimer: dur,
+            tickAccum: 0,
+            damagePerTick: Math.max(6, Math.round(superDmg * 0.55)),
+          },
+        });
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'CAOS DESTRUTIVO 360°!', '#C084FC', 1.22);
+        soundEngine.playAttack('dark');
+        this.triggerShake(6.2, 0.26);
+        break;
+      }
+
+      case 'giratina': {
+        // Mundo Distorcido: vanishes invulnerably, emerges with life-draining blast!
+        const vanishDur = 1.9;
+        const dest = clampPt(aimTarget.x, aimTarget.y);
+        e.bossInvulnTimer = vanishDur;
+        e.bossHidden = true;
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: 'ghost',
+          fallbackX: dest.x,
+          fallbackY: dest.y,
+          effect: {
+            kind: 'distortion_world',
+            x: dest.x,
+            y: dest.y,
+            radius: 210,
+            timer: vanishDur,
+            maxTimer: vanishDur,
+            damage: Math.round(superDmg * 1.3),
+            emerged: false,
+            blastLife: 0.58,
+            blastMaxLife: 0.58,
+          },
+        });
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 16, 'MUNDO DISTORCIDO!', '#FACC15', 1.25);
+        soundEngine.playAttack('ghost');
+        this.triggerShake(6.4, 0.26);
+        break;
+      }
+
+      case 'arceus': {
+        // Julgamento Elemental: one of 8 random elemental beams with brief fair aim telegraph!
+        const allElements: ArceusBeamElement[] = [
+          'grass',
+          'fire',
+          'ice',
+          'electric',
+          'fairy',
+          'normal',
+          'poison',
+          'dragon',
+        ];
+        const pool = e.bossLastArceusElement
+          ? allElements.filter((el) => el !== e.bossLastArceusElement)
+          : allElements;
+        const element = pool[Math.floor(Math.random() * pool.length)] ?? 'grass';
+        e.bossLastArceusElement = element;
+
+        const elemMeta: Record<
+          ArceusBeamElement,
+          { label: string; color: string; dmgMult: number; combatType: CombatTypeId }
+        > = {
+          grass: { label: 'RAIO DE PLANTA! +CURA', color: '#4ADE80', dmgMult: 1.0, combatType: 'grass' },
+          fire: { label: 'RAIO DE FOGO! QUEIMA', color: '#FB923C', dmgMult: 1.12, combatType: 'fire' },
+          ice: { label: 'RAIO DE GELO! CONGELA', color: '#7DD3FC', dmgMult: 1.08, combatType: 'ice' },
+          electric: { label: 'RAIO ELÉTRICO! PARALISA', color: '#FACC15', dmgMult: 1.12, combatType: 'electric' },
+          fairy: { label: 'RAIO DE FADA!', color: '#F472B6', dmgMult: 1.05, combatType: 'psychic' },
+          normal: { label: 'RAIO SONOLENTO!', color: '#E0E7FF', dmgMult: 1.0, combatType: 'normal' },
+          poison: { label: 'RAIO VENENOSO!', color: '#C084FC', dmgMult: 1.1, combatType: 'poison' },
+          dragon: { label: 'RAIO DRAGÃO! CRÍTICO!', color: '#818CF8', dmgMult: 1.35, combatType: 'dragon' },
+        };
+        const meta = elemMeta[element];
+
+        if (element === 'grass') {
+          const healAmt = Math.max(25, Math.round(e.maxHp * 0.06));
+          const prevHp = e.hp;
+          e.hp = Math.min(e.maxHp, e.hp + healAmt);
+          if (e.hp > prevHp) {
+            this.addDamageNumber(e.x, e.y - e.archetype.radius - 4, `+${e.hp - prevHp} HP`, '#86EFAC', 1.12);
+          }
+          this.spawnBurst(e.x, e.y, '#86EFAC', 10);
+        }
+
+        const beamLen = 640;
+        const originX = e.x + Math.cos(baseAngle) * 18;
+        const originY = e.y + Math.sin(baseAngle) * 18;
+        const endX = originX + Math.cos(baseAngle) * beamLen;
+        const endY = originY + Math.sin(baseAngle) * beamLen;
+
+        this.bossSupers.push({
+          ownerId: e.id,
+          starterId,
+          attackType: meta.combatType,
+          fallbackX: e.x,
+          fallbackY: e.y,
+          telegraphDelay: 0.52,
+          telegraphMaxDelay: 0.52,
+          telegraphAngle: baseAngle,
+          telegraphColor: meta.color,
+          effect: {
+            kind: 'arceus_elemental_beam',
+            element,
+            originX,
+            originY,
+            endX,
+            endY,
+            angle: baseAngle,
+            length: beamLen,
+            halfWidth: 38,
+            life: 0.92,
+            maxLife: 0.92,
+            damage: Math.round(superDmg * meta.dmgMult),
+            hitIds: new Set<number>(),
+            isShiny: Boolean(e.archetype.isShiny),
+          },
+        });
+        this.spawnRing(e.x, e.y, meta.color, 58);
+        this.addDamageNumber(e.x, e.y - e.archetype.radius - 18, meta.label, meta.color, 1.22);
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private updateBossSupers(dt: number): void {
+    const isPlayerInvuln =
+      this.isPlayerShadowDiving() ||
+      this.isPlayerSwooping() ||
+      this.isPlayerZoruaDashing() ||
+      this.isPlayerGacha2Invulnerable() ||
+      this.weavileStealthTimer > 0;
+
+    for (let i = this.bossSupers.length - 1; i >= 0; i--) {
+      const bs = this.bossSupers[i];
+      const owner = this.enemies.find((en) => en.id === bs.ownerId);
+      if (owner) {
+        bs.fallbackX = owner.x;
+        bs.fallbackY = owner.y;
+      }
+      if (bs.playerHitCooldown && bs.playerHitCooldown > 0) {
+        bs.playerHitCooldown = Math.max(0, bs.playerHitCooldown - dt);
+      }
+
+      const eff = bs.effect;
+
+      if (eff.kind === 'shadow_dive') {
+        if (!owner || owner.hp <= 0) {
+          this.bossSupers.splice(i, 1);
+          continue;
+        }
+        eff.timer -= dt;
+        eff.tickAccum += dt;
+        // Glide slightly faster toward player while submerged
+        const dx = this.px - owner.x;
+        const dy = this.py - owner.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const extraStep = owner.archetype.speed * 0.25 * dt;
+        const nextPos = this.clampToPlayableBounds(
+          owner.x + (dx / d) * extraStep,
+          owner.y + (dy / d) * extraStep,
+          owner.archetype.radius + 10
+        );
+        owner.x = nextPos.x;
+        owner.y = nextPos.y;
+        bs.fallbackX = owner.x;
+        bs.fallbackY = owner.y;
+
+        if (eff.tickAccum >= 0.45) {
+          eff.tickAccum -= 0.45;
+          if (!isPlayerInvuln && Math.hypot(this.px - owner.x, this.py - owner.y) <= eff.auraRadius) {
+            this.hurtPlayer(eff.damagePerTick, 'ghost');
+          }
+        }
+        if (eff.timer <= 0) {
+          owner.bossInvulnTimer = 0;
+          owner.bossHidden = false;
+          this.spawnRing(owner.x, owner.y, '#A855F7', 142);
+          this.spawnBurst(owner.x, owner.y, '#C084FC', 16);
+          soundEngine.playAttack('aura');
+          if (!isPlayerInvuln && Math.hypot(this.px - owner.x, this.py - owner.y) <= 138) {
+            this.hurtPlayer(eff.resurfaceDamage, 'ghost');
+          }
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'mega_dragon_meteor') {
+        let anyAlive = false;
+        for (const m of eff.meteors) {
+          if (!m.impacted) {
+            m.delay -= dt;
+            if (m.delay <= 0) {
+              m.impacted = true;
+              m.craterLife = m.craterMaxLife;
+              this.spawnRing(m.x, m.y, m.isMain ? '#F97316' : '#A855F7', m.radius);
+              this.spawnBurst(m.x, m.y, m.isMain ? '#FDE047' : '#FB923C', m.isMain ? 16 : 9);
+              soundEngine.playAttack('fire');
+              this.triggerShake(m.isMain ? 7.5 : 3.5, m.isMain ? 0.25 : 0.14);
+              if (!isPlayerInvuln && Math.hypot(this.px - m.x, this.py - m.y) <= m.radius) {
+                this.hurtPlayer(m.damage, 'dragon');
+              }
+            }
+            anyAlive = true;
+          } else if (m.craterLife > 0) {
+            m.craterLife -= dt;
+            if (m.craterLife > 0) anyAlive = true;
+          }
+        }
+        if (!anyAlive) {
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'mountain_collapse') {
+        eff.timer -= dt;
+        const progress = Math.min(1, 1 - eff.timer / Math.max(0.01, eff.maxTimer));
+        const ease = progress * progress;
+        for (const b of eff.boulders) {
+          b.x = b.startX + (eff.centerX - b.startX) * ease;
+          b.y = b.startY + (eff.centerY - b.startY) * ease;
+          if (
+            !isPlayerInvuln &&
+            (!bs.playerHitCooldown || bs.playerHitCooldown <= 0) &&
+            Math.hypot(this.px - b.x, this.py - b.y) <= b.radius + 14
+          ) {
+            this.hurtPlayer(Math.max(5, Math.round(eff.damage * 0.65)), 'ground');
+            bs.playerHitCooldown = 0.45;
+          }
+        }
+        if (eff.timer <= 0 && !eff.crushed) {
+          eff.crushed = true;
+          this.spawnRing(eff.centerX, eff.centerY, '#84CC16', 120);
+          this.spawnBurst(eff.centerX, eff.centerY, '#A8A29E', 16);
+          soundEngine.playAttack('ground');
+          this.triggerShake(7.5, 0.26);
+          if (!isPlayerInvuln && Math.hypot(this.px - eff.centerX, this.py - eff.centerY) <= 115) {
+            this.hurtPlayer(eff.damage, 'ground');
+          }
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'telekinetic_collapse') {
+        if (!eff.slammed) {
+          eff.timer -= dt;
+          // Gentle telekinetic inward pull when inside the dome (player can still escape or dash out!)
+          const dx = eff.x - this.px;
+          const dy = eff.y - this.py;
+          const d = Math.hypot(dx, dy);
+          if (!isPlayerInvuln && d < eff.radius && d > 12) {
+            const pull = 48 * dt;
+            const pulled = this.clampToPlayableBounds(
+              this.px + (dx / d) * pull,
+              this.py + (dy / d) * pull,
+              18
+            );
+            const resolved = resolveCircleAgainstObstacles(pulled.x, pulled.y, 14, this.obstacles);
+            this.px = resolved.x;
+            this.py = resolved.y;
+          }
+          if (eff.timer <= 0) {
+            eff.slammed = true;
+            this.spawnRing(eff.x, eff.y, '#E879F9', eff.radius);
+            this.spawnBurst(eff.x, eff.y, '#D8B4FE', 18);
+            soundEngine.playAttack('psychic');
+            this.triggerShake(8.0, 0.28);
+            if (!isPlayerInvuln && Math.hypot(this.px - eff.x, this.py - eff.y) <= eff.radius) {
+              this.hurtPlayer(eff.damage, 'psychic');
+            }
+          }
+        } else {
+          eff.slamLife -= dt;
+          if (eff.slamLife <= 0) {
+            this.bossSupers.splice(i, 1);
+          }
+        }
+      } else if (eff.kind === 'zorua_mega_dash') {
+        if (!owner || owner.hp <= 0) {
+          this.bossSupers.splice(i, 1);
+          continue;
+        }
+        eff.timer -= dt;
+        const nextPos = this.clampToPlayableBounds(
+          owner.x + eff.vx * dt,
+          owner.y + eff.vy * dt,
+          owner.archetype.radius + 10
+        );
+        owner.x = nextPos.x;
+        owner.y = nextPos.y;
+        owner.dirRow = spriteCollab.directionFromVector(eff.vx, eff.vy);
+        bs.fallbackX = owner.x;
+        bs.fallbackY = owner.y;
+        eff.trail.push({ x: owner.x, y: owner.y });
+        if (eff.trail.length > 14) eff.trail.shift();
+
+        if (
+          !isPlayerInvuln &&
+          !bs.hitPlayerOnce &&
+          Math.hypot(this.px - owner.x, this.py - owner.y) <= eff.hitRadius + 14
+        ) {
+          bs.hitPlayerOnce = true;
+          this.hurtPlayer(eff.damage, 'dark');
+          this.spawnBurst(this.px, this.py, '#E11D48', 10);
+        }
+        if (eff.timer <= 0) {
+          owner.bossInvulnTimer = 0;
+          this.spawnRing(owner.x, owner.y, '#E11D48', 46);
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'scorching_sun') {
+        if (!owner || owner.hp <= 0) {
+          this.bossSupers.splice(i, 1);
+          continue;
+        }
+        eff.timer -= dt;
+        eff.tickAccum += dt;
+        if (eff.meltFlash > 0) eff.meltFlash = Math.max(0, eff.meltFlash - dt * 3.5);
+        if (eff.tickAccum >= 0.45) {
+          eff.tickAccum -= 0.45;
+          if (!isPlayerInvuln && Math.hypot(this.px - owner.x, this.py - owner.y) <= eff.radius) {
+            const dealt = this.hurtPlayer(eff.damagePerTick, 'fire');
+            if (dealt) {
+              this.applyBurnToPlayer(3.5, Math.max(3, Math.round(eff.damagePerTick * 0.3)));
+            }
+          }
+        }
+        if (eff.timer <= 0) {
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'chaos_beams') {
+        if (!owner || owner.hp <= 0) {
+          this.bossSupers.splice(i, 1);
+          continue;
+        }
+        eff.timer -= dt;
+        eff.angle += eff.spinSpeed * dt;
+        eff.tickAccum += dt;
+        if (eff.tickAccum >= 0.25) {
+          eff.tickAccum -= 0.25;
+          if (!isPlayerInvuln && (!bs.playerHitCooldown || bs.playerHitCooldown <= 0)) {
+            for (let b = 0; b < 3; b++) {
+              const ba = eff.angle + (b * Math.PI * 2) / 3;
+              const ex = owner.x + Math.cos(ba) * eff.length;
+              const ey = owner.y + Math.sin(ba) * eff.length;
+              if (this.distancePointToSegment(this.px, this.py, owner.x, owner.y, ex, ey) <= eff.halfWidth + 10) {
+                this.hurtPlayer(eff.damagePerTick, 'dark');
+                bs.playerHitCooldown = 0.45;
+                break;
+              }
+            }
+          }
+        }
+        if (eff.timer <= 0) {
+          this.bossSupers.splice(i, 1);
+        }
+      } else if (eff.kind === 'distortion_world') {
+        if (!eff.emerged) {
+          eff.timer -= dt;
+          if (eff.timer <= 0) {
+            eff.emerged = true;
+            if (owner && owner.hp > 0) {
+              const resolved = resolveCircleAgainstObstacles(eff.x, eff.y, owner.archetype.radius, this.obstacles);
+              owner.x = resolved.x;
+              owner.y = resolved.y;
+              owner.bossInvulnTimer = 0;
+              owner.bossHidden = false;
+              bs.fallbackX = owner.x;
+              bs.fallbackY = owner.y;
+            }
+            this.spawnRing(eff.x, eff.y, '#DC2626', eff.radius);
+            this.spawnBurst(eff.x, eff.y, '#FACC15', 18);
+            soundEngine.playAttack('ghost');
+            this.triggerShake(8.0, 0.28);
+            if (!isPlayerInvuln && Math.hypot(this.px - eff.x, this.py - eff.y) <= eff.radius) {
+              const dealt = this.hurtPlayer(eff.damage, 'ghost');
+              if (dealt && owner && owner.hp > 0) {
+                const drainHeal = Math.max(20, Math.round(owner.maxHp * 0.08));
+                const prevHp = owner.hp;
+                owner.hp = Math.min(owner.maxHp, owner.hp + drainHeal);
+                if (owner.hp > prevHp) {
+                  this.addDamageNumber(owner.x, owner.y - owner.archetype.radius - 10, `+${owner.hp - prevHp} HP`, '#86EFAC', 1.12);
+                }
+              }
+            }
+          }
+        } else {
+          eff.blastLife -= dt;
+          if (eff.blastLife <= 0) {
+            this.bossSupers.splice(i, 1);
+          }
+        }
+      } else if (eff.kind === 'arceus_elemental_beam') {
+        if (bs.telegraphDelay && bs.telegraphDelay > 0) {
+          bs.telegraphDelay -= dt;
+          if (owner) {
+            eff.originX = owner.x + Math.cos(eff.angle) * 18;
+            eff.originY = owner.y + Math.sin(eff.angle) * 18;
+            eff.endX = eff.originX + Math.cos(eff.angle) * eff.length;
+            eff.endY = eff.originY + Math.sin(eff.angle) * eff.length;
+          }
+          if (bs.telegraphDelay <= 0) {
+            soundEngine.playArceusBeam(eff.element);
+            this.triggerShake(eff.element === 'dragon' ? 8.5 : 6.2, 0.26);
+          }
+          continue;
+        }
+        eff.life -= dt;
+        if (
+          !isPlayerInvuln &&
+          !bs.hitPlayerOnce &&
+          this.distancePointToSegment(this.px, this.py, eff.originX, eff.originY, eff.endX, eff.endY) <=
+            eff.halfWidth + 10
+        ) {
+          bs.hitPlayerOnce = true;
+          const dealt = this.hurtPlayer(eff.damage, bs.attackType);
+          if (dealt) {
+            if (eff.element === 'fire') {
+              this.applyBurnToPlayer(4.5, Math.max(4, Math.round(eff.damage * 0.25)));
+            } else if (eff.element === 'poison') {
+              this.applyBurnToPlayer(4.0, Math.max(3, Math.round(eff.damage * 0.22)));
+            }
+          }
+        }
+        if (eff.life <= 0) {
+          this.bossSupers.splice(i, 1);
+        }
+      } else {
+        this.bossSupers.splice(i, 1);
+      }
+    }
+  }
+
   private clampToPlayableBounds(
     x: number,
     y: number,
@@ -12828,6 +13956,9 @@ export class DungeonWaveEngine {
     specialCritType?: PokemonTypeId,
     attackType?: CombatTypeId
   ): void {
+    if (e.bossInvulnTimer && e.bossInvulnTimer > 0) {
+      return;
+    }
     const resolvedAttackType: CombatTypeId =
       attackType ?? specialCritType ?? this.starter.pokemonType;
     const eff = getTypeEffectiveness(resolvedAttackType, e.archetype.pokemonType);
@@ -13577,6 +14708,30 @@ export class DungeonWaveEngine {
     for (let i = this.dashGhosts.length - 1; i >= 0; i--) {
       this.dashGhosts[i].alpha -= dt * 3.4;
       if (this.dashGhosts[i].alpha <= 0) this.dashGhosts.splice(i, 1);
+    }
+
+    if (this.superActivationFx) {
+      const fx = this.superActivationFx;
+      fx.timer -= dt;
+      const damp = Math.pow(0.92, dt * 60);
+      for (let i = fx.particles.length - 1; i >= 0; i--) {
+        const sp = fx.particles[i];
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          fx.particles.splice(i, 1);
+          continue;
+        }
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        if (sp.kind !== 'streak') {
+          sp.vx *= damp;
+          sp.vy *= damp;
+        }
+        sp.angle += sp.spin * dt;
+      }
+      if (fx.timer <= 0) {
+        this.superActivationFx = null;
+      }
     }
 
     for (let i = this.meleeSlashes.length - 1; i >= 0; i--) {
@@ -14477,6 +15632,35 @@ export class DungeonWaveEngine {
     for (const eff of this.activeSupers) {
       drawSuperEffectGround(wCtx, eff, this.px, this.py, this.ambientTime);
     }
+    for (const bs of this.bossSupers) {
+      const owner = this.enemies.find((en) => en.id === bs.ownerId);
+      const bx = owner ? owner.x : bs.fallbackX;
+      const by = owner ? owner.y : bs.fallbackY;
+      if (bs.telegraphDelay && bs.telegraphDelay > 0 && bs.effect.kind === 'arceus_elemental_beam') {
+        const frac = 1 - bs.telegraphDelay / Math.max(0.01, bs.telegraphMaxDelay ?? 0.5);
+        wCtx.save();
+        wCtx.strokeStyle = bs.telegraphColor ?? '#FDE047';
+        wCtx.globalAlpha = 0.28 + frac * 0.55;
+        wCtx.lineWidth = bs.effect.halfWidth * (0.45 + frac * 0.55);
+        wCtx.lineCap = 'round';
+        wCtx.beginPath();
+        wCtx.moveTo(bs.effect.originX, bs.effect.originY);
+        wCtx.lineTo(bs.effect.endX, bs.effect.endY);
+        wCtx.stroke();
+        wCtx.strokeStyle = '#FFFFFF';
+        wCtx.globalAlpha = 0.5 + frac * 0.45;
+        wCtx.lineWidth = 3;
+        wCtx.setLineDash([12, 8]);
+        wCtx.beginPath();
+        wCtx.moveTo(bs.effect.originX, bs.effect.originY);
+        wCtx.lineTo(bs.effect.endX, bs.effect.endY);
+        wCtx.stroke();
+        wCtx.setLineDash([]);
+        wCtx.restore();
+      } else {
+        drawSuperEffectGround(wCtx, bs.effect, bx, by, this.ambientTime);
+      }
+    }
     for (const ally of this.remotePlayers.values()) {
       if (this.gameMode === 'pvp' && ally.downed) continue;
       for (const eff of ally.activeSupers) {
@@ -14662,6 +15846,13 @@ export class DungeonWaveEngine {
     for (const eff of this.activeSupers) {
       drawSuperEffectOver(wCtx, eff, this.px, this.py, this.ambientTime);
     }
+    for (const bs of this.bossSupers) {
+      if (bs.telegraphDelay && bs.telegraphDelay > 0) continue;
+      const owner = this.enemies.find((en) => en.id === bs.ownerId);
+      const bx = owner ? owner.x : bs.fallbackX;
+      const by = owner ? owner.y : bs.fallbackY;
+      drawSuperEffectOver(wCtx, bs.effect, bx, by, this.ambientTime);
+    }
     for (const ally of this.remotePlayers.values()) {
       if (this.gameMode === 'pvp' && ally.downed) continue;
       for (const eff of ally.activeSupers) {
@@ -14733,6 +15924,10 @@ export class DungeonWaveEngine {
       }
     }
 
+    if (this.superActivationFx && this.state === 'PLAYING') {
+      this.drawSuperActivationOverlay(wCtx, w, h, activeCamX, activeCamY, zoom);
+    }
+
     if (this.state === 'PLAYING') {
       if (this.touchMode) {
         this.drawMobileDualJoysticks(wCtx, w, h);
@@ -14742,6 +15937,357 @@ export class DungeonWaveEngine {
     }
 
     wCtx.restore();
+  }
+
+  private triggerSuperActivationFx(
+    moveName: string,
+    pokemonName: string,
+    primaryColor: string,
+    accentColor: string,
+    dexId: string,
+    pokeApiSpriteId: number | undefined,
+    fallbackColor: string,
+    isShiny: boolean
+  ): void {
+    // World-space elemental eruption around the player
+    this.spawnRing(this.px, this.py, primaryColor, 118);
+    this.spawnRing(this.px, this.py, '#FFFFFF', 74);
+    this.spawnBurst(this.px, this.py, primaryColor, this.reducedMotion ? 10 : 22);
+    this.spawnBurst(this.px, this.py, '#FFFFFF', this.reducedMotion ? 6 : 12);
+
+    const w = Math.max(320, this.viewWidth);
+    const h = Math.max(240, this.viewHeight);
+    const originScreenX = (this.px - this.camX) * this.cameraZoom + w * 0.5;
+    const originScreenY = (this.py - this.camY) * this.cameraZoom + h * 0.5;
+
+    const particles: SuperActivationScreenParticle[] = [];
+    const burstCount = this.reducedMotion ? 14 : 36;
+    for (let i = 0; i < burstCount; i++) {
+      const a = (Math.PI * 2 * i) / burstCount + (Math.random() - 0.5) * 0.28;
+      const speed = (220 + Math.random() * 540) * (this.reducedMotion ? 0.55 : 1);
+      const maxLife = 0.52 + Math.random() * 0.42;
+      const roll = Math.random();
+      particles.push({
+        x: originScreenX + Math.cos(a) * (10 + Math.random() * 20),
+        y: originScreenY + Math.sin(a) * (10 + Math.random() * 20),
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed,
+        size: roll > 0.65 ? 6 + Math.random() * 6 : 3.5 + Math.random() * 4.5,
+        color: roll > 0.72 ? '#FFFFFF' : roll > 0.45 ? accentColor : primaryColor,
+        alpha: 0.95,
+        life: maxLife,
+        maxLife,
+        kind: roll > 0.58 ? 'star' : 'spark',
+        angle: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 9,
+      });
+    }
+
+    // Diagonal high-speed streaks sweeping across the viewport
+    const streakCount = this.reducedMotion ? 0 : 18;
+    for (let i = 0; i < streakCount; i++) {
+      const maxLife = 0.34 + Math.random() * 0.36;
+      const fromLeft = i % 2 === 0;
+      const speed = 1150 + Math.random() * 850;
+      particles.push({
+        x: fromLeft ? -40 - Math.random() * 140 : w + 40 + Math.random() * 140,
+        y: Math.random() * h,
+        vx: (fromLeft ? 1 : -1) * speed,
+        vy: (Math.random() - 0.5) * 140,
+        size: 38 + Math.random() * 68,
+        color: i % 3 === 0 ? '#FFFFFF' : i % 3 === 1 ? accentColor : primaryColor,
+        alpha: 0.65 + Math.random() * 0.3,
+        life: maxLife,
+        maxLife,
+        kind: 'streak',
+        angle: 0,
+        spin: 0,
+      });
+    }
+
+    const speedLines: SuperActivationOverlayState['speedLines'] = [];
+    if (!this.reducedMotion) {
+      const lineCount = 26;
+      for (let i = 0; i < lineCount; i++) {
+        speedLines.push({
+          angle: (Math.PI * 2 * i) / lineCount + (Math.random() - 0.5) * 0.08,
+          lengthFrac: 0.22 + Math.random() * 0.2,
+          width: 1.8 + Math.random() * 3.4,
+          offset: Math.random() * 0.14,
+          alpha: 0.32 + Math.random() * 0.48,
+        });
+      }
+    }
+
+    const duration = this.reducedMotion ? 0.72 : 0.96;
+    this.superActivationFx = {
+      timer: duration,
+      maxTimer: duration,
+      moveName,
+      pokemonName,
+      primaryColor,
+      accentColor,
+      dexId,
+      pokeApiSpriteId,
+      fallbackColor,
+      isShiny,
+      originWorldX: this.px,
+      originWorldY: this.py,
+      particles,
+      speedLines,
+    };
+  }
+
+  private drawSuperActivationOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    camX: number,
+    camY: number,
+    zoom: number
+  ): void {
+    const fx = this.superActivationFx;
+    if (!fx || fx.timer <= 0) return;
+
+    const progress = Math.min(1, Math.max(0, 1 - fx.timer / Math.max(0.01, fx.maxTimer)));
+    const fadeOut = progress > 0.68 ? Math.max(0, 1 - (progress - 0.68) / 0.32) : 1;
+    const screenPx = (fx.originWorldX - camX) * zoom + w * 0.5;
+    const screenPy = (fx.originWorldY - camY) * zoom + h * 0.5;
+    const maxDiag = Math.hypot(w, h);
+
+    ctx.save();
+
+    // 1. Brief full-screen radial elemental flash at activation moment
+    if (progress < 0.34) {
+      const flashAlpha = (1 - progress / 0.34) * (this.reducedMotion ? 0.2 : 0.34);
+      const flashGrad = ctx.createRadialGradient(
+        screenPx,
+        screenPy,
+        24,
+        screenPx,
+        screenPy,
+        maxDiag * 0.72
+      );
+      flashGrad.addColorStop(0, '#FFFFFF');
+      flashGrad.addColorStop(0.28, fx.primaryColor);
+      flashGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = flashAlpha;
+      ctx.fillStyle = flashGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 2. Full-screen elemental edge aura framing the viewport
+    const edgeAlpha = (progress < 0.2 ? progress / 0.2 : fadeOut) * 0.42;
+    const edgeGrad = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.5,
+      Math.min(w, h) * 0.32,
+      w * 0.5,
+      h * 0.5,
+      maxDiag * 0.56
+    );
+    edgeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    edgeGrad.addColorStop(0.72, 'rgba(0, 0, 0, 0)');
+    edgeGrad.addColorStop(1, fx.primaryColor);
+    ctx.globalAlpha = edgeAlpha;
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 3. Radial anime speed-lines pulsing along screen perimeter
+    if (!this.reducedMotion && fx.speedLines.length > 0 && progress < 0.76) {
+      const lineFade = progress < 0.14 ? progress / 0.14 : Math.max(0, 1 - (progress - 0.14) / 0.62);
+      const outerR = maxDiag * 0.62;
+      ctx.save();
+      ctx.translate(w * 0.5, h * 0.5);
+      for (const sl of fx.speedLines) {
+        const innerR = outerR * (1 - sl.lengthFrac - sl.offset + progress * 0.12);
+        const cos = Math.cos(sl.angle);
+        const sin = Math.sin(sl.angle);
+        ctx.strokeStyle = sl.width > 3.6 ? '#FFFFFF' : fx.primaryColor;
+        ctx.globalAlpha = sl.alpha * lineFade * 0.72;
+        ctx.lineWidth = sl.width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cos * outerR, sin * outerR);
+        ctx.lineTo(cos * Math.max(80, innerR), sin * Math.max(80, innerR));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Twin expanding full-screen shockwave rings from player's screen position
+    if (progress < 0.66) {
+      const waveT = progress / 0.66;
+      const easeOut = 1 - Math.pow(1 - waveT, 3);
+      const ringRadius = 26 + easeOut * maxDiag * 0.58;
+      ctx.save();
+      ctx.strokeStyle = fx.primaryColor;
+      ctx.globalAlpha = (1 - waveT) * 0.75;
+      ctx.lineWidth = Math.max(2, 10 * (1 - waveT));
+      ctx.beginPath();
+      ctx.arc(screenPx, screenPy, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.globalAlpha = (1 - waveT) * 0.62;
+      ctx.lineWidth = Math.max(1.5, 4.5 * (1 - waveT));
+      ctx.setLineDash([18, 12]);
+      ctx.beginPath();
+      ctx.arc(screenPx, screenPy, ringRadius * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 5. Screen-space elemental particle burst & streaks
+    for (const sp of fx.particles) {
+      const lifeRatio = Math.max(0, sp.life / Math.max(0.01, sp.maxLife));
+      ctx.save();
+      ctx.globalAlpha = sp.alpha * Math.min(1, lifeRatio * 1.4);
+      if (sp.kind === 'streak') {
+        const dir = sp.vx >= 0 ? 1 : -1;
+        ctx.strokeStyle = sp.color;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(sp.x - dir * sp.size, sp.y - sp.vy * 0.03);
+        ctx.stroke();
+      } else if (sp.kind === 'star') {
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(sp.angle);
+        const s = sp.size * (0.45 + lifeRatio * 0.65);
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -s);
+        ctx.lineTo(s * 0.32, -s * 0.32);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s * 0.32, s * 0.32);
+        ctx.lineTo(0, s);
+        ctx.lineTo(-s * 0.32, s * 0.32);
+        ctx.lineTo(-s, 0);
+        ctx.lineTo(-s * 0.32, -s * 0.32);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.size * (0.4 + lifeRatio * 0.6), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 6. Snappy Pokémon Super Cut-in Banner across upper-mid viewport (never blocks player center)
+    const isCompact = w < 620;
+    const enterT = Math.min(1, progress / 0.16);
+    const enterEase = 1 - Math.pow(1 - enterT, 3);
+    const exitSlide = progress > 0.72 ? Math.pow((progress - 0.72) / 0.28, 2) * 140 : 0;
+    const slideOffsetX = (1 - enterEase) * -180 + exitSlide;
+
+    const bannerH = isCompact ? 54 : 66;
+    const bannerY = Math.max(76, Math.min(h * 0.2, 148));
+    const bannerW = Math.min(w - 28, isCompact ? 340 : 470);
+    const bannerX = (w - bannerW) * 0.5 + slideOffsetX;
+    const skew = isCompact ? 14 : 20;
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, enterEase * 1.15) * fadeOut;
+
+    // Skewed dark obsidian ribbon with elemental glow border
+    ctx.beginPath();
+    ctx.moveTo(bannerX + skew, bannerY);
+    ctx.lineTo(bannerX + bannerW, bannerY);
+    ctx.lineTo(bannerX + bannerW - skew, bannerY + bannerH);
+    ctx.lineTo(bannerX, bannerY + bannerH);
+    ctx.closePath();
+
+    const ribbonGrad = ctx.createLinearGradient(bannerX, bannerY, bannerX + bannerW, bannerY + bannerH);
+    ribbonGrad.addColorStop(0, 'rgba(9, 14, 24, 0.94)');
+    ribbonGrad.addColorStop(0.58, 'rgba(15, 23, 42, 0.9)');
+    ribbonGrad.addColorStop(1, 'rgba(9, 14, 24, 0.78)');
+    ctx.fillStyle = ribbonGrad;
+    ctx.fill();
+
+    // Inner elemental energy sweep highlight
+    ctx.save();
+    ctx.clip();
+    const sweepX = bannerX - 80 + (bannerW + 220) * Math.min(1, progress * 1.65);
+    const sweepGrad = ctx.createLinearGradient(sweepX - 55, bannerY, sweepX + 55, bannerY + bannerH);
+    sweepGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    sweepGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.26)');
+    sweepGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sweepGrad;
+    ctx.fillRect(bannerX, bannerY, bannerW, bannerH);
+
+    // Subtle colored left accent bar
+    ctx.fillStyle = fx.primaryColor;
+    ctx.globalAlpha *= 0.26;
+    ctx.fillRect(bannerX, bannerY, isCompact ? 76 : 94, bannerH);
+    ctx.restore();
+
+    // Crisp outer elemental border
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = fx.primaryColor;
+    ctx.stroke();
+
+    // Top-right crisp white highlight line
+    ctx.beginPath();
+    ctx.moveTo(bannerX + skew + 12, bannerY + 2);
+    ctx.lineTo(bannerX + bannerW - 10, bannerY + 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Pokémon sprite emblem inside left badge
+    const spriteX = bannerX + (isCompact ? 42 : 52);
+    const spriteY = bannerY + bannerH * 0.5 + 4;
+    ctx.save();
+    ctx.fillStyle = fx.primaryColor;
+    ctx.globalAlpha *= 0.28;
+    ctx.beginPath();
+    ctx.arc(spriteX, bannerY + bannerH * 0.5, isCompact ? 20 : 25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    spriteCollab.drawSprite(
+      ctx,
+      fx.dexId,
+      spriteX,
+      spriteY,
+      0,
+      this.ambientTime,
+      isCompact ? 1.55 : 1.9,
+      fx.fallbackColor,
+      14,
+      false,
+      fx.isShiny,
+      fx.pokeApiSpriteId
+    );
+
+    // Eyebrow & Super move title
+    const textX = bannerX + (isCompact ? 78 : 96);
+    const maxTextW = bannerW - (isCompact ? 100 : 122);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${isCompact ? 10 : 11}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = fx.primaryColor;
+    ctx.fillText(
+      `SUPER ATIVADO · ${fx.pokemonName.toUpperCase()}`,
+      textX,
+      bannerY + (isCompact ? 17 : 20),
+      maxTextW
+    );
+
+    ctx.font = `900 ${isCompact ? 16 : 21}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+    ctx.fillText(fx.moveName, textX + 1.5, bannerY + (isCompact ? 37 : 44.5), maxTextW);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(fx.moveName, textX, bannerY + (isCompact ? 35.5 : 43), maxTextW);
+
+    ctx.restore();
+    ctx.restore();
   }
 
   private drawStoryLostPokeball(
@@ -15558,6 +17104,7 @@ export class DungeonWaveEngine {
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
+    if (e.bossHidden) return;
     const fuseProgress =
       e.fuseTimer > 0 && e.fuseMax > 0
         ? Math.max(0, Math.min(1, 1 - e.fuseTimer / e.fuseMax))
@@ -15828,14 +17375,19 @@ export class DungeonWaveEngine {
         ctx.fillStyle = '#FEF08A';
         ctx.fillRect(x - 3, y - 3, 4, 3);
       } else if (pk.kind === 'berry') {
-        ctx.fillStyle = '#1E3A8A';
-        ctx.fillRect(x - 6, y - 3, 12, 10);
-        ctx.fillStyle = '#3B82F6';
-        ctx.fillRect(x - 5, y - 2, 10, 8);
-        ctx.fillStyle = '#93C5FD';
-        ctx.fillRect(x - 3, y - 1, 3, 3);
-        ctx.fillStyle = '#22C55E';
-        ctx.fillRect(x - 2, y - 6, 6, 3);
+        const berrySprite = getUploadedBerrySprite(pk.value >= 40 ? 'sitrus' : 'oran');
+        if (berrySprite) {
+          ctx.drawImage(berrySprite.canvas, Math.round(x - 10), Math.round(y - 10), 20, 20);
+        } else {
+          ctx.fillStyle = '#1E3A8A';
+          ctx.fillRect(x - 6, y - 3, 12, 10);
+          ctx.fillStyle = '#3B82F6';
+          ctx.fillRect(x - 5, y - 2, 10, 8);
+          ctx.fillStyle = '#93C5FD';
+          ctx.fillRect(x - 3, y - 1, 3, 3);
+          ctx.fillStyle = '#22C55E';
+          ctx.fillRect(x - 2, y - 6, 6, 3);
+        }
       } else {
         ctx.fillStyle = '#94A3B8';
         ctx.fillRect(x - 6, y - 5, 4, 9);
@@ -15914,7 +17466,17 @@ export class DungeonWaveEngine {
     for (let i = 0; i < this.enemyProjectiles.length; i++) {
       const ep = this.enemyProjectiles[i];
       if (ep.x < visMinX || ep.x > visMaxX || ep.y < visMinY || ep.y > visMaxY) continue;
-      if (ep.kind === 'electric') {
+      if (ep.visualKind) {
+        ctx.save();
+        ctx.translate(Math.round(ep.x), Math.round(ep.y));
+        drawGbaProjectile(
+          ctx,
+          ep.visualKind,
+          ep.spinAngle ?? Math.atan2(ep.vy, ep.vx),
+          this.ambientTime
+        );
+        ctx.restore();
+      } else if (ep.kind === 'electric') {
         drawGbaEnemyElectricProjectile(
           ctx,
           ep.x,

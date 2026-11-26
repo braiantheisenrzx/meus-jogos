@@ -1,15 +1,23 @@
-import { Award, CheckCircle2, ExternalLink } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Award, CheckCircle2, ExternalLink, Search, X } from 'lucide-react';
 import {
   ACHIEVEMENTS,
   BOSS_ARCHETYPES,
   ENEMY_ARCHETYPES,
+  GBA_TYPE_META,
   PMDCOLLAB_WEB_URL,
   STARTERS,
 } from '../game/constants';
 import { getAchievementMetricValue } from '../game/storage';
 import { ActiveAttributeSlot, ActiveBuildSlot, GameMode, PlayerProgress } from '../game/types';
+import type { UploadedTypeIconId } from '../game/uploadedIconSheets';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
+import {
+  PokemonTypeFilterBar,
+  RpgStatIcon,
+  type TypeFilterOption,
+} from './UploadedIcons';
 
 interface BestiaryPanelProps {
   progress: PlayerProgress;
@@ -34,10 +42,45 @@ export function BestiaryPanel({
   activeAttributes = [],
   isPlaying,
 }: BestiaryPanelProps) {
-  const allEnemies = [...ENEMY_ARCHETYPES, ...BOSS_ARCHETYPES];
+  const [bestiaryQuery, setBestiaryQuery] = useState('');
+  const [bestiaryTypeFilter, setBestiaryTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
+
+  const allEnemies = useMemo(() => [...ENEMY_ARCHETYPES, ...BOSS_ARCHETYPES], []);
   const discoveredCount = allEnemies.filter((e) =>
     progress.discoveredDexIds.includes(e.dexId)
   ).length;
+
+  const bestiaryTypeOptions = useMemo<TypeFilterOption[]>(() => {
+    const seen = new Set<UploadedTypeIconId>();
+    const opts: TypeFilterOption[] = [];
+    for (const enemy of allEnemies) {
+      const t = enemy.pokemonType;
+      if (!seen.has(t)) {
+        seen.add(t);
+        opts.push({
+          id: t,
+          label: GBA_TYPE_META[t]?.labelPt ?? t,
+        });
+      }
+    }
+    return opts;
+  }, [allEnemies]);
+
+  const filteredEnemies = useMemo(() => {
+    const q = bestiaryQuery.trim().toLowerCase();
+    return allEnemies.filter((enemy) => {
+      if (bestiaryTypeFilter !== 'all' && enemy.pokemonType !== bestiaryTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const seen = progress.discoveredDexIds.includes(enemy.dexId);
+      const typePt = (GBA_TYPE_META[enemy.pokemonType]?.labelPt ?? '').toLowerCase();
+      return (
+        (seen && enemy.name.toLowerCase().includes(q)) ||
+        typePt.includes(q)
+      );
+    });
+  }, [allEnemies, bestiaryQuery, bestiaryTypeFilter, progress.discoveredDexIds]);
 
   return (
     <div className="p-4 flex flex-col gap-5">
@@ -284,17 +327,56 @@ export function BestiaryPanel({
 
       {/* PMDCollab Wave Bestiary */}
       <section className="pb-4 border-b border-white/10">
-        <div className="flex items-baseline justify-between mb-2.5">
-          <h3 className="font-display text-sm font-bold text-slate-100">
-            Bestiário das Ondas
+        <div className="flex items-baseline justify-between mb-2">
+          <h3 className="font-display text-sm font-bold text-slate-100 inline-flex items-center gap-1.5">
+            <RpgStatIcon icon="skull" size={15} />
+            <span>Bestiário das Ondas</span>
           </h3>
           <span className="text-xs font-mono-tabular text-slate-400">
             {discoveredCount}/{allEnemies.length} encontrados
           </span>
         </div>
 
+        <div className="flex flex-col gap-1.5 mb-2.5">
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={bestiaryQuery}
+              onChange={(e) => setBestiaryQuery(e.target.value)}
+              placeholder="Pesquisar inimigo ou tipo..."
+              aria-label="Pesquisar no bestiário"
+              className="w-full min-h-[34px] pl-8 pr-8 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
+            />
+            {bestiaryQuery && (
+              <button
+                type="button"
+                onClick={() => setBestiaryQuery('')}
+                aria-label="Limpar pesquisa do bestiário"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-0.5 rounded"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <PokemonTypeFilterBar
+            types={bestiaryTypeOptions}
+            selectedType={bestiaryTypeFilter}
+            onSelectType={setBestiaryTypeFilter}
+            compact
+          />
+        </div>
+
+        {filteredEnemies.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-400">
+            Nenhum Pokémon encontrado no bestiário.
+          </div>
+        ) : (
         <div className="grid grid-cols-2 gap-2">
-          {allEnemies.map((enemy) => {
+          {filteredEnemies.map((enemy) => {
             const seen = progress.discoveredDexIds.includes(enemy.dexId);
             return (
               <div
@@ -339,6 +421,7 @@ export function BestiaryPanel({
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Controls Quick Reference & Non-Profit PMDCollab Attribution */}

@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useState } from 'react';
-import { ArrowRight, Check, Gift, Lock, RotateCcw, Sparkles } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Check, Gift, Lock, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import {
   GACHA2_DUPLICATE_REFUNDS,
@@ -37,8 +37,13 @@ import {
   PokemonSkinCategory,
   StarterId,
 } from '../game/types';
+import {
+  ALL_PLAYABLE_FILTER_TYPES,
+  type UploadedTypeIconId,
+} from '../game/uploadedIconSheets';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait, ResilientArtwork } from './PokemonPortrait';
+import { PokemonTypeFilterBar, RpgStatIcon } from './UploadedIcons';
 
 export type ShopSection = 'gacha' | 'pokemon' | 'skins' | 'shiny' | 'upgrades';
 
@@ -90,6 +95,8 @@ export function ShopPanel({
   );
   const [shinySubTab, setShinySubTab] = useState<'starters' | 'skins'>('starters');
   const [shinySkinFilter, setShinySkinFilter] = useState<'all' | StarterId>('all');
+  const [pokemonQuery, setPokemonQuery] = useState('');
+  const [pokemonTypeFilter, setPokemonTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
 
   useEffect(() => {
     if (requestedSection) {
@@ -190,9 +197,34 @@ export function ShopPanel({
     isLegendaryBanner && gachaRarityFilter !== 'all'
       ? activeGachaPool.filter((entry) => entry.rarity === gachaRarityFilter)
       : activeGachaPool;
-  const shopVisibleStarters = STARTERS.filter(
-    (s) => !s.gachaOnly || progress.unlockedStarters.includes(s.id)
+  const shopVisibleStarters = useMemo(
+    () =>
+      STARTERS.filter(
+        (s) => !s.gachaOnly || progress.unlockedStarters.includes(s.id)
+      ),
+    [progress.unlockedStarters]
   );
+
+  const shopAvailableTypes = useMemo(() => {
+    const present = new Set(shopVisibleStarters.map((s) => s.pokemonType));
+    return ALL_PLAYABLE_FILTER_TYPES.filter((t) => present.has(t.id));
+  }, [shopVisibleStarters]);
+
+  const filteredShopStarters = useMemo(() => {
+    const q = pokemonQuery.trim().toLowerCase();
+    return shopVisibleStarters.filter((s) => {
+      if (pokemonTypeFilter !== 'all' && s.pokemonType !== pokemonTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.typeLabel.toLowerCase().includes(q) ||
+        s.signatureMoveName.toLowerCase().includes(q) ||
+        s.superMoveName.toLowerCase().includes(q)
+      );
+    });
+  }, [shopVisibleStarters, pokemonQuery, pokemonTypeFilter]);
 
   const handleSelectSection = (next: ShopSection) => {
     if (next === section) return;
@@ -827,8 +859,50 @@ export function ShopPanel({
             <ArrowRight className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
           </button>
 
+          {/* Pokémon Search & Elemental Type Icon Filter */}
+          <div className="flex flex-col gap-1.5">
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={pokemonQuery}
+                onChange={(e) => setPokemonQuery(e.target.value)}
+                placeholder="Pesquisar Pokémon, tipo ou golpe..."
+                aria-label="Pesquisar Pokémon na loja"
+                className="w-full min-h-[36px] pl-8 pr-8 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
+              />
+              {pokemonQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPokemonQuery('')}
+                  aria-label="Limpar pesquisa"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-0.5 rounded"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <PokemonTypeFilterBar
+              types={shopAvailableTypes}
+              selectedType={pokemonTypeFilter}
+              onSelectType={(next) => {
+                soundEngine.playUi('filter_select');
+                setPokemonTypeFilter(next);
+              }}
+              compact
+            />
+          </div>
+
+          {filteredShopStarters.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              Nenhum Pokémon encontrado com esse filtro.
+            </div>
+          ) : (
           <div className="divide-y divide-white/8">
-          {shopVisibleStarters.map((starter) => {
+          {filteredShopStarters.map((starter) => {
             const unlocked = progress.unlockedStarters.includes(starter.id);
             const selected = progress.selectedStarter === starter.id;
             const canAfford = progress.coinsBank >= starter.unlockCost;
@@ -881,15 +955,24 @@ export function ShopPanel({
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-300 truncate mt-0.5">
-                      {starter.signatureMoveName} · {effectiveHp} HP
-                      {unlocked && totalTrain > 0 ? ` · Treino Nv.${totalTrain}` : ''}
+                    <p className="text-xs text-slate-300 truncate mt-0.5 flex items-center gap-1">
+                      <RpgStatIcon icon="attack" size={12} />
+                      <span className="truncate">{starter.signatureMoveName}</span>
+                      <span className="text-slate-500">·</span>
+                      <RpgStatIcon icon="hp" size={12} />
+                      <span className="font-mono-tabular shrink-0">{effectiveHp} HP</span>
+                      {unlocked && totalTrain > 0 ? (
+                        <span className="text-emerald-300 font-mono-tabular shrink-0 inline-flex items-center gap-0.5">
+                          · <RpgStatIcon icon="stats" size={11} /> Nv.{totalTrain}
+                        </span>
+                      ) : null}
                     </p>
                     <p
-                      className="text-[11px] text-sky-300/90 truncate"
+                      className="text-[11px] text-sky-300/90 truncate flex items-center gap-1"
                       title={starter.superMoveDesc}
                     >
-                      Super: {starter.superMoveName}
+                      <RpgStatIcon icon="star" size={12} />
+                      <span className="truncate">Super: {starter.superMoveName}</span>
                     </p>
                   </div>
                 </div>
@@ -926,6 +1009,7 @@ export function ShopPanel({
             );
           })}
           </div>
+          )}
         </div>
       )}
 

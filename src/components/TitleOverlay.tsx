@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Lock, LogIn, Map, Play, SlidersHorizontal, Sparkles, Swords, Users, Volume2, VolumeX } from 'lucide-react';
+import { Lock, LogIn, Map, Play, Search, SlidersHorizontal, Sparkles, Swords, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { getPvpMaxAmmo } from '../game/engine';
 import {
   IMAGE_ASSETS,
@@ -18,9 +18,18 @@ import {
 } from '../game/storage';
 import { STORY_TOTAL_CHAPTERS } from '../game/storyMode';
 import { GameMode, PlayerProgress, StarterId } from '../game/types';
+import {
+  ALL_PLAYABLE_FILTER_TYPES,
+  type UploadedTypeIconId,
+} from '../game/uploadedIconSheets';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { TitleTipBanner } from './GameplayTipsLayer';
 import { PokemonPortrait, ResilientArtwork } from './PokemonPortrait';
+import {
+  PokemonTypeFilterBar,
+  PokemonTypeIcon,
+  RpgStatIcon,
+} from './UploadedIcons';
 import {
   PWAInstallEntryCard,
   PWAInstallGuideModal,
@@ -83,6 +92,29 @@ export function TitleOverlay({
   const isNewPlayer = progress.totalRuns < 3 || progress.bestScore < 1200;
 
   const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [starterQuery, setStarterQuery] = useState('');
+  const [starterTypeFilter, setStarterTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
+
+  const availableTypeFilters = useMemo(() => {
+    const present = new Set(STARTERS.map((s) => s.pokemonType));
+    return ALL_PLAYABLE_FILTER_TYPES.filter((t) => present.has(t.id));
+  }, []);
+
+  const filteredStarters = useMemo(() => {
+    const q = starterQuery.trim().toLowerCase();
+    return STARTERS.filter((st) => {
+      if (starterTypeFilter !== 'all' && st.pokemonType !== starterTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        st.name.toLowerCase().includes(q) ||
+        st.typeLabel.toLowerCase().includes(q) ||
+        st.signatureMoveName.toLowerCase().includes(q) ||
+        st.superMoveName.toLowerCase().includes(q)
+      );
+    });
+  }, [starterQuery, starterTypeFilter]);
 
   return (
     <div className="absolute inset-0 z-20 title-overlay-enter">
@@ -99,9 +131,18 @@ export function TitleOverlay({
 
       {/* Compact Top Utility Strip */}
       <header className="relative z-10 px-4 sm:px-6 pt-safe pt-3 flex items-center justify-between gap-3 title-header-enter">
-        <span className="font-display text-sm font-bold tracking-tight text-amber-300 whitespace-nowrap shrink-0">
-          Masmorra de Ondas
-        </span>
+        <div className="inline-flex items-center gap-2 shrink-0">
+          <img
+            src="/pwa-192x192.png"
+            alt="Ícone Masmorra de Ondas"
+            width={28}
+            height={28}
+            className="w-7 h-7 rounded-lg border border-sky-200/40 shadow-sm shrink-0 [image-rendering:pixelated]"
+          />
+          <span className="font-display text-sm font-bold tracking-tight text-amber-300 whitespace-nowrap">
+            Masmorra de Ondas
+          </span>
+        </div>
 
         <div className="flex items-center gap-2 sm:gap-3 text-xs font-mono-tabular text-slate-200">
           <button
@@ -188,17 +229,21 @@ export function TitleOverlay({
 
           {/* Interactive Pokémon Starter Chooser */}
           <div className="w-full mt-5 text-left bg-[#101D20]/90 backdrop-blur-md border border-white/10 rounded-2xl p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <span className="text-xs font-semibold text-slate-200">
-                Escolha seu explorador ({progress.unlockedStarters.length}/{STARTERS.length})
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5">
+                <RpgStatIcon icon="target" size={14} />
+                <span>
+                  Escolha seu explorador ({progress.unlockedStarters.length}/{STARTERS.length})
+                </span>
               </span>
-              <span className="text-xs font-mono-tabular text-slate-300">
+              <span className="text-xs font-mono-tabular text-slate-300 inline-flex items-center gap-1.5">
                 {selectedMode === 'story' ? (
                   <span className="text-violet-300 font-semibold">
                     Inicia com Pikachu · Escolha na Pokébola
                   </span>
                 ) : selectedMode === 'pvp' ? (
-                  <span className="text-amber-300 font-semibold">
+                  <span className="text-amber-300 font-semibold inline-flex items-center gap-1">
+                    <RpgStatIcon icon="hp" size={13} />
                     {activeStarter.id === 'ditto' ? (
                       <>PvP: Super 100% · {Math.round(activeStarter.baseHp * 2.6)} HP</>
                     ) : (
@@ -210,18 +255,60 @@ export function TitleOverlay({
                     )}
                   </span>
                 ) : (
-                  <>
-                    {activeStarter.baseHp + activeUpgrades.vitality * 15} HP
+                  <span className="inline-flex items-center gap-1">
+                    <RpgStatIcon icon="hp" size={13} />
+                    <span>{activeStarter.baseHp + activeUpgrades.vitality * 15} HP</span>
                     {activeTrainingTotal > 0 ? (
-                      <span className="text-emerald-300"> · Treino Nv.{activeTrainingTotal}</span>
+                      <span className="text-emerald-300 inline-flex items-center gap-0.5">
+                        · <RpgStatIcon icon="stats" size={12} /> Nv.{activeTrainingTotal}
+                      </span>
                     ) : null}
-                  </>
+                  </span>
                 )}
               </span>
             </div>
 
-            <div className="grid grid-cols-6 gap-1.5">
-              {STARTERS.map((st) => {
+            {/* Pokémon Search & Elemental Type Icon Filter */}
+            <div className="flex flex-col gap-1.5 mb-2.5">
+              <div className="relative">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={starterQuery}
+                  onChange={(e) => setStarterQuery(e.target.value)}
+                  placeholder="Pesquisar Pokémon, tipo ou golpe..."
+                  aria-label="Pesquisar Pokémon"
+                  className="w-full min-h-[34px] pl-8 pr-8 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
+                />
+                {starterQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setStarterQuery('')}
+                    aria-label="Limpar pesquisa"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-0.5 rounded"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <PokemonTypeFilterBar
+                types={availableTypeFilters}
+                selectedType={starterTypeFilter}
+                onSelectType={setStarterTypeFilter}
+                compact
+              />
+            </div>
+
+            {filteredStarters.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">
+                Nenhum Pokémon encontrado com esse filtro.
+              </div>
+            ) : (
+            <div className="grid grid-cols-6 gap-1.5 max-h-[228px] overflow-y-auto panel-scroll pr-0.5">
+              {filteredStarters.map((st) => {
                 const unlocked = progress.unlockedStarters.includes(st.id);
                 const hasShiny = progress.unlockedShinies.includes(st.id);
                 const isSelected = st.id === activeStarter.id;
@@ -298,6 +385,14 @@ export function TitleOverlay({
                         ★
                       </span>
                     )}
+                    {unlocked && !stVisual.skin && (
+                      <span
+                        className="absolute top-1 left-1 opacity-85 pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        <PokemonTypeIcon type={st.pokemonType} size={11} />
+                      </span>
+                    )}
                     {unlocked && stVisual.skin && (
                       <span
                         className={`w-1.5 h-1.5 rounded-full absolute top-1 left-1 ${
@@ -314,6 +409,7 @@ export function TitleOverlay({
                 );
               })}
             </div>
+            )}
 
             {/* Active Starter Detail + Quick Normal/Shiny Toggle */}
             <div className="mt-3 pt-3 border-t border-white/8 flex items-center justify-between gap-3">
@@ -357,12 +453,14 @@ export function TitleOverlay({
                     )}
                   </div>
                   <p
-                    className="text-xs text-amber-300 font-medium mt-0.5 truncate"
+                    className="text-xs text-amber-300 font-medium mt-0.5 truncate flex items-center gap-1"
                     title={`Super: ${activeStarter.superMoveName} — ${activeStarter.superMoveDesc}`}
                   >
-                    {activeStarter.signatureMoveName}
-                    <span className="text-slate-500"> · </span>
-                    <span className="text-sky-300">Super: {activeStarter.superMoveName}</span>
+                    <RpgStatIcon icon="attack" size={13} />
+                    <span className="truncate">{activeStarter.signatureMoveName}</span>
+                    <span className="text-slate-500">·</span>
+                    <RpgStatIcon icon="star" size={13} />
+                    <span className="text-sky-300 truncate">Super: {activeStarter.superMoveName}</span>
                   </p>
                   <p className="text-[11px] text-slate-300 leading-snug truncate">
                     {activeSkinsUnlocked ? (

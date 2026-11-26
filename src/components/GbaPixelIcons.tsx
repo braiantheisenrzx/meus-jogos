@@ -1,5 +1,6 @@
 import { GBA_TYPE_META } from '../game/constants';
 import { GbaExtraTypeId, GbaItemId, GbaStatusId } from '../game/types';
+import { PokemonTypeIcon } from './UploadedIcons';
 
 interface GbaTypePlateProps {
   type: GbaExtraTypeId;
@@ -8,15 +9,15 @@ interface GbaTypePlateProps {
 }
 
 /**
- * Authentic Gen-3 GBA dual-tone pixel-art Type Emblem (inspired by classic 32x14 type sprites).
+ * Authentic Gen-3 GBA dual-tone pixel-art Type Emblem with elemental icon.
  */
 export function GbaTypePlate({ type, compact = false, className = '' }: GbaTypePlateProps) {
   const meta = GBA_TYPE_META[type] ?? GBA_TYPE_META.normal;
   return (
     <span
       title={meta.labelPt}
-      className={`inline-flex items-center justify-center font-mono-tabular font-bold uppercase tracking-wider text-white select-none rounded-[3px] border leading-none ${
-        compact ? 'text-[9px] px-1.5 py-[3px] min-w-[46px]' : 'text-[10px] px-2 py-[4px] min-w-[56px]'
+      className={`inline-flex items-center justify-center gap-1 font-mono-tabular font-bold uppercase tracking-wider text-white select-none rounded-[4px] border leading-none ${
+        compact ? 'text-[9px] px-1.5 py-[2.5px]' : 'text-[10px] px-2 py-[3.5px]'
       } ${className}`}
       style={{
         background: `linear-gradient(180deg, ${meta.topBg} 0%, ${meta.topBg} 52%, ${meta.bottomBg} 52%, ${meta.bottomBg} 100%)`,
@@ -24,7 +25,8 @@ export function GbaTypePlate({ type, compact = false, className = '' }: GbaTypeP
         textShadow: '1px 1px 0px rgba(0, 0, 0, 0.78)',
       }}
     >
-      {meta.code}
+      <PokemonTypeIcon type={type} size={compact ? 11 : 13} />
+      <span>{meta.code}</span>
     </span>
   );
 }

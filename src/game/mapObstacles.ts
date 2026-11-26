@@ -1,3 +1,8 @@
+import {
+  pickAmbientBerryForZone,
+  pickAmbientFlowerForZone,
+} from './uploadedIconSheets';
+
 export type MapObstacleKind = 'rock' | 'fallen_tree' | 'standing_tree';
 export type RockVariant = 'boulder' | 'mossy_cluster' | 'crag';
 export type FallenTreeVariant = 'mossy_oak' | 'hollow_log' | 'branchy_trunk';
@@ -1839,6 +1844,7 @@ const floorFlowerBufX: number[] = [];
 const floorFlowerBufY: number[] = [];
 const floorFlowerBufSway: number[] = [];
 const floorFlowerBufCol: number[] = [];
+const floorFlowerBufHash: number[] = [];
 
 export function drawForestPlainFloor(
   ctx: CanvasRenderingContext2D,
@@ -1887,6 +1893,7 @@ export function drawForestPlainFloor(
   floorFlowerBufY.length = 0;
   floorFlowerBufSway.length = 0;
   floorFlowerBufCol.length = 0;
+  floorFlowerBufHash.length = 0;
 
   for (let r = startRow; r <= endRow; r++) {
     const ty = r * tileSize;
@@ -1922,13 +1929,14 @@ export function drawForestPlainFloor(
         floorTuftBufY.push(gy);
         floorTuftBufLean.push(sampleMistWind(gx, gy, ambientTime, h, reducedMotion) * 2.7);
         floorTuftBufTall.push(0);
-      } else if (mod === 6 || mod === 22) {
+      } else if (mod === 6 || mod === 13 || mod === 22) {
         const fx = tx + 10 + ((h >>> 6) % 24);
         const fy = ty + 10 + ((h >>> 10) % 24);
         floorFlowerBufX.push(fx);
         floorFlowerBufY.push(fy);
         floorFlowerBufSway.push(sampleMistWind(fx, fy, ambientTime, h, reducedMotion) * 2.4);
         floorFlowerBufCol.push(h & 3);
+        floorFlowerBufHash.push(h);
       }
     }
   }
@@ -2016,43 +2024,72 @@ export function drawForestPlainFloor(
     }
   }
 
-  // Pass 4: Batched swaying wildflowers
+  // Pass 4: Batched swaying ambient pixel flowers & wild Pokémon berry props
   const flowerCount = floorFlowerBufX.length;
   if (flowerCount > 0) {
-    ctx.fillStyle = pal.grassTuftDark;
-    for (let i = 0; i < flowerCount; i++) {
-      const fx = floorFlowerBufX[i];
-      const fy = floorFlowerBufY[i];
-      ctx.fillRect(fx - 1, fy + 2, 3, 2);
-      ctx.fillRect(fx + 6, fy + 5, 3, 2);
-    }
+    const sampleFlower = pickAmbientFlowerForZone(zoneName, 0);
+    if (sampleFlower) {
+      const prevSmooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      for (let i = 0; i < flowerCount; i++) {
+        const fx = floorFlowerBufX[i];
+        const fy = floorFlowerBufY[i];
+        const sway = floorFlowerBufSway[i];
+        const fh = floorFlowerBufHash[i];
+        const isWildBerry = (fh % 5) === 0;
+        const sprite = isWildBerry
+          ? pickAmbientBerryForZone(zoneName, fh >>> 3)
+          : pickAmbientFlowerForZone(zoneName, fh >>> 2);
+        if (!sprite) continue;
 
-    ctx.strokeStyle = pal.grassTuftLight;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    for (let i = 0; i < flowerCount; i++) {
-      const fx = floorFlowerBufX[i];
-      const fy = floorFlowerBufY[i];
-      const sway = floorFlowerBufSway[i];
-      ctx.moveTo(fx, fy + 3);
-      ctx.lineTo(fx + sway, fy);
-      ctx.moveTo(fx + 7, fy + 6);
-      ctx.lineTo(fx + 7 + sway * 0.9, fy + 3);
-    }
-    ctx.stroke();
+        const size = isWildBerry ? 15 + (fh % 4) : 20 + (fh % 6);
+        // Subtle ground contact shadow
+        ctx.fillStyle = 'rgba(7, 20, 12, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy + 4, size * 0.34, size * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
 
-    for (let i = 0; i < flowerCount; i++) {
-      const fx = floorFlowerBufX[i];
-      const fy = floorFlowerBufY[i];
-      const sway = floorFlowerBufSway[i];
-      const cIdx = floorFlowerBufCol[i];
-      ctx.fillStyle = cIdx === 0 ? pal.flowerA : cIdx === 1 ? pal.flowerB : pal.flowerC;
-      ctx.fillRect(fx - 2 + sway, fy - 1.5, 4, 3);
-      ctx.fillRect(fx + 5 + sway * 0.9, fy + 1.5, 3, 3);
-    }
-    ctx.fillStyle = '#F59E0B';
-    for (let i = 0; i < flowerCount; i++) {
-      ctx.fillRect(floorFlowerBufX[i] - 1 + floorFlowerBufSway[i], floorFlowerBufY[i] - 0.5, 2, 1.2);
+        const drawX = Math.round(fx - size * 0.5 + sway * (isWildBerry ? 0.2 : 0.65));
+        const drawY = Math.round(fy - size + 6);
+        ctx.drawImage(sprite.canvas, drawX, drawY, size, size);
+      }
+      ctx.imageSmoothingEnabled = prevSmooth;
+    } else {
+      ctx.fillStyle = pal.grassTuftDark;
+      for (let i = 0; i < flowerCount; i++) {
+        const fx = floorFlowerBufX[i];
+        const fy = floorFlowerBufY[i];
+        ctx.fillRect(fx - 1, fy + 2, 3, 2);
+        ctx.fillRect(fx + 6, fy + 5, 3, 2);
+      }
+
+      ctx.strokeStyle = pal.grassTuftLight;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < flowerCount; i++) {
+        const fx = floorFlowerBufX[i];
+        const fy = floorFlowerBufY[i];
+        const sway = floorFlowerBufSway[i];
+        ctx.moveTo(fx, fy + 3);
+        ctx.lineTo(fx + sway, fy);
+        ctx.moveTo(fx + 7, fy + 6);
+        ctx.lineTo(fx + 7 + sway * 0.9, fy + 3);
+      }
+      ctx.stroke();
+
+      for (let i = 0; i < flowerCount; i++) {
+        const fx = floorFlowerBufX[i];
+        const fy = floorFlowerBufY[i];
+        const sway = floorFlowerBufSway[i];
+        const cIdx = floorFlowerBufCol[i];
+        ctx.fillStyle = cIdx === 0 ? pal.flowerA : cIdx === 1 ? pal.flowerB : pal.flowerC;
+        ctx.fillRect(fx - 2 + sway, fy - 1.5, 4, 3);
+        ctx.fillRect(fx + 5 + sway * 0.9, fy + 1.5, 3, 3);
+      }
+      ctx.fillStyle = '#F59E0B';
+      for (let i = 0; i < flowerCount; i++) {
+        ctx.fillRect(floorFlowerBufX[i] - 1 + floorFlowerBufSway[i], floorFlowerBufY[i] - 0.5, 2, 1.2);
+      }
     }
   }
 
@@ -2726,18 +2763,41 @@ export function drawArenaClearingFloor(
         const fy = ty + 12 + ((h >>> 10) % 22);
         const wind = sampleMistWind(fx, fy, ambientTime, h, reducedMotion);
         const sway = wind * 2.1;
-        const flowerColor =
-          (h & 3) === 0 ? pal.flowerA : (h & 3) === 1 ? pal.flowerB : pal.flowerC;
+        const isWildBerry = (h % 5) === 0;
+        const ambientSprite = isWildBerry
+          ? pickAmbientBerryForZone('Arena da Clareira', h >>> 3)
+          : pickAmbientFlowerForZone('Arena da Clareira', h >>> 2);
 
-        ctx.fillStyle = pal.grassTuftDark;
-        ctx.fillRect(fx - 1, fy + 2, 3, 2);
-        ctx.fillRect(fx + 6, fy + 5, 3, 2);
+        if (ambientSprite) {
+          const size = isWildBerry ? 15 + (h % 4) : 20 + (h % 6);
+          ctx.fillStyle = 'rgba(7, 20, 12, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(fx, fy + 4, size * 0.34, size * 0.14, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const prevSmooth = ctx.imageSmoothingEnabled;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            ambientSprite.canvas,
+            Math.round(fx - size * 0.5 + sway * (isWildBerry ? 0.2 : 0.65)),
+            Math.round(fy - size + 6),
+            size,
+            size
+          );
+          ctx.imageSmoothingEnabled = prevSmooth;
+        } else {
+          const flowerColor =
+            (h & 3) === 0 ? pal.flowerA : (h & 3) === 1 ? pal.flowerB : pal.flowerC;
 
-        ctx.fillStyle = flowerColor;
-        ctx.fillRect(fx - 2 + sway, fy - 1.5, 4, 3);
-        ctx.fillRect(fx + 5 + sway * 0.9, fy + 1.5, 3, 3);
-        ctx.fillStyle = '#F59E0B';
-        ctx.fillRect(fx - 1 + sway, fy - 0.5, 2, 1.2);
+          ctx.fillStyle = pal.grassTuftDark;
+          ctx.fillRect(fx - 1, fy + 2, 3, 2);
+          ctx.fillRect(fx + 6, fy + 5, 3, 2);
+
+          ctx.fillStyle = flowerColor;
+          ctx.fillRect(fx - 2 + sway, fy - 1.5, 4, 3);
+          ctx.fillRect(fx + 5 + sway * 0.9, fy + 1.5, 3, 3);
+          ctx.fillStyle = '#F59E0B';
+          ctx.fillRect(fx - 1 + sway, fy - 0.5, 2, 1.2);
+        }
       }
     }
   }

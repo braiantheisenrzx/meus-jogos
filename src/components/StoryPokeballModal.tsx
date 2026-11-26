@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Search, Sparkles } from 'lucide-react';
+import { Check, Search, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { STARTERS } from '../game/constants';
 import { resolveStarterVisual } from '../game/storage';
@@ -9,8 +9,17 @@ import {
   isStoryPlayableStarter,
 } from '../game/storyMode';
 import { PlayerProgress, StarterId } from '../game/types';
+import {
+  ALL_PLAYABLE_FILTER_TYPES,
+  type UploadedTypeIconId,
+} from '../game/uploadedIconSheets';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
+import {
+  PokemonTypeFilterBar,
+  PokemonTypeIcon,
+  RpgStatIcon,
+} from './UploadedIcons';
 
 interface StoryPokeballModalProps {
   progress: PlayerProgress;
@@ -40,7 +49,13 @@ export function StoryPokeballModal({
     progress.selectedShiny && progress.unlockedShinies.includes(selectedId)
   );
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
   const [query, setQuery] = useState('');
+
+  const availableTypeFilters = useMemo(() => {
+    const present = new Set(availableStarters.map((s) => s.pokemonType));
+    return ALL_PLAYABLE_FILTER_TYPES.filter((t) => present.has(t.id));
+  }, [availableStarters]);
 
   const filteredStarters = useMemo(() => {
     const featuredSet = new Set<StarterId>(STORY_ALWAYS_AVAILABLE_STARTERS);
@@ -48,6 +63,9 @@ export function StoryPokeballModal({
     return availableStarters.filter((s) => {
       if (filterTab === 'featured' && !featuredSet.has(s.id)) return false;
       if (filterTab === 'collection' && !progress.unlockedStarters.includes(s.id)) {
+        return false;
+      }
+      if (typeFilter !== 'all' && s.pokemonType !== typeFilter) {
         return false;
       }
       if (trimmed.length > 0) {
@@ -59,7 +77,7 @@ export function StoryPokeballModal({
       }
       return true;
     });
-  }, [availableStarters, filterTab, progress.unlockedStarters, query]);
+  }, [availableStarters, filterTab, progress.unlockedStarters, query, typeFilter]);
 
   const selectedStarter =
     availableStarters.find((s) => s.id === selectedId) ?? availableStarters[0];
@@ -103,56 +121,81 @@ export function StoryPokeballModal({
         </div>
 
         {/* Search & Filter Row */}
-        <div className="mt-3 flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0B1417] border border-white/10">
-            <button
-              type="button"
-              onClick={() => setFilterTab('all')}
-              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                filterTab === 'all'
-                  ? 'bg-[#1A3035] text-amber-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Todos ({availableStarters.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterTab('featured')}
-              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                filterTab === 'featured'
-                  ? 'bg-[#1A3035] text-amber-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Iniciais ({STORY_ALWAYS_AVAILABLE_STARTERS.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterTab('collection')}
-              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                filterTab === 'collection'
-                  ? 'bg-[#1A3035] text-amber-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Sua Coleção
-            </button>
+        <div className="mt-3 flex flex-col gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0B1417] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setFilterTab('all')}
+                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  filterTab === 'all'
+                    ? 'bg-[#1A3035] text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <RpgStatIcon icon="orb" size={14} />
+                <span>Todos ({availableStarters.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterTab('featured')}
+                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  filterTab === 'featured'
+                    ? 'bg-[#1A3035] text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <RpgStatIcon icon="star" size={14} />
+                <span>Iniciais ({STORY_ALWAYS_AVAILABLE_STARTERS.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterTab('collection')}
+                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  filterTab === 'collection'
+                    ? 'bg-[#1A3035] text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <RpgStatIcon icon="luck" size={14} />
+                <span>Sua Coleção</span>
+              </button>
+            </div>
+
+            <div className="relative flex-1 min-w-[160px]">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar Pokémon ou tipo..."
+                className="w-full min-h-[36px] pl-8 pr-8 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Limpar pesquisa"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-0.5 rounded"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="relative flex-1 min-w-[160px]">
-            <Search
-              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar Pokémon ou tipo..."
-              className="w-full min-h-[36px] pl-8 pr-3 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
-            />
-          </div>
+          <PokemonTypeFilterBar
+            types={availableTypeFilters}
+            selectedType={typeFilter}
+            onSelectType={(next) => {
+              soundEngine.playUi('filter_select');
+              setTypeFilter(next);
+            }}
+            compact
+          />
         </div>
 
         {/* Scrollable Pokémon Grid */}
@@ -199,6 +242,12 @@ export function StoryPokeballModal({
                     <span className="text-[11px] font-semibold text-slate-100 truncate w-full text-center leading-tight">
                       {stVisual.displayName}
                     </span>
+                    <span
+                      className="absolute top-1 left-1 opacity-90 pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      <PokemonTypeIcon type={st.pokemonType} size={12} />
+                    </span>
                     {isSelected && (
                       <span className="w-4 h-4 rounded-full bg-amber-400 text-[#0B1416] flex items-center justify-center absolute top-1 right-1">
                         <Check className="w-2.5 h-2.5 stroke-[3]" aria-hidden="true" />
@@ -232,14 +281,20 @@ export function StoryPokeballModal({
                   {effectiveShiny ? ' ★' : ''}
                 </span>
                 <GbaTypePlate type={selectedStarter.pokemonType} compact />
-                <span className="text-[11px] font-mono-tabular text-slate-300">
-                  {selectedStarter.baseHp} HP · {selectedStarter.baseDamage} ATQ
+                <span className="text-[11px] font-mono-tabular text-slate-300 inline-flex items-center gap-1">
+                  <RpgStatIcon icon="hp" size={13} />
+                  <span>{selectedStarter.baseHp} HP</span>
+                  <span className="text-slate-500">·</span>
+                  <RpgStatIcon icon="attack" size={13} />
+                  <span>{selectedStarter.baseDamage} ATQ</span>
                 </span>
               </div>
-              <p className="text-xs text-amber-300 font-medium truncate mt-0.5">
-                {selectedStarter.signatureMoveName}
-                <span className="text-slate-500"> · </span>
-                <span className="text-sky-300">Super: {selectedStarter.superMoveName}</span>
+              <p className="text-xs text-amber-300 font-medium truncate mt-0.5 flex items-center gap-1">
+                <RpgStatIcon icon="lightning" size={13} />
+                <span className="truncate">{selectedStarter.signatureMoveName}</span>
+                <span className="text-slate-500">·</span>
+                <RpgStatIcon icon="star" size={13} />
+                <span className="text-sky-300 truncate">Super: {selectedStarter.superMoveName}</span>
               </p>
               <p className="text-[11px] text-slate-300 truncate">
                 {selectedStarter.superMoveDesc}
