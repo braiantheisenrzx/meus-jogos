@@ -1,9 +1,20 @@
-export type GameMode = 'dungeon' | 'arena' | 'tower_defense' | 'pvp' | 'story';
+export type GameMode = 'dungeon' | 'arena' | 'skill_tree' | 'tower_defense' | 'pvp' | 'story';
+
+export type GameDifficulty = 'easy' | 'normal' | 'hard';
+
+export interface DifficultyConfig {
+  id: GameDifficulty;
+  label: string;
+  enemyHpMult: number;
+  enemyDamageMult: number;
+  scoreMult: number;
+}
 
 export type GameState =
   | 'TITLE_MENU'
   | 'PLAYING'
   | 'LEVEL_UP'
+  | 'SKILL_TREE'
   | 'BOSS_REWARD'
   | 'WAVE_UPGRADE'
   | 'STORY_DIALOGUE'
@@ -369,6 +380,8 @@ export type AchievementId =
   | 'wave_50'
   | 'wave_100'
   | 'wave_150_victory'
+  | 'wave_200'
+  | 'wave_250_victory'
   | 'score_15000'
   | 'bestiary_30';
 
@@ -444,6 +457,7 @@ export interface RankingEntry {
   starterDexId: string;
   pokemonType: PokemonTypeId;
   isShiny: boolean;
+  difficulty?: GameDifficulty;
   weekKey: string;
   createdAtMs: number;
 }
@@ -572,10 +586,20 @@ export interface HudSnapshot {
     isLocal: boolean;
   }>;
   story?: StoryHudInfo;
+  storyTerrainBadge?: {
+    text: string;
+    tone: 'danger' | 'boost' | 'immune' | 'slow';
+  };
+  skillTreePoints?: number;
+  skillTreeUnlockedCount?: number;
+  difficulty?: GameDifficulty;
+  scoreMultiplier?: number;
 }
 
 export interface RunSummary {
   mode: GameMode;
+  difficulty?: GameDifficulty;
+  scoreMultiplier?: number;
   starterId: StarterId;
   isShiny: boolean;
   pokemonType: PokemonTypeId;

@@ -1,7 +1,9 @@
 import { useCallback, useEffect } from 'react';
 import { soundEngine } from '../game/audio';
+import { useI18n } from '../game/i18n';
 import { LevelUpChoice, StarterDefinition } from '../game/types';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
+import { LevelUpCelebrationFlash } from './LevelUpCelebrationFlash';
 import { PokemonPortrait } from './PokemonPortrait';
 
 interface LevelUpModalProps {
@@ -27,7 +29,10 @@ export function LevelUpModal({
   choices,
   onSelect,
 }: LevelUpModalProps) {
+  const { t } = useI18n();
   const displayName = visualName ?? starter.name;
+  const resolvedAccent =
+    visualColor ?? (isShiny ? starter.shinyFallbackColor : starter.fallbackColor);
 
   const handleChoose = useCallback(
     (choice: LevelUpChoice) => {
@@ -49,12 +54,13 @@ export function LevelUpModal({
 
   return (
     <div
-      className="absolute inset-0 z-40 bg-[#081012]/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="absolute inset-0 z-40 bg-[#081012]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="level-up-title"
     >
-      <div className="w-full max-w-md bg-[#111E21] border border-white/12 rounded-2xl p-5 shadow-2xl">
+      <LevelUpCelebrationFlash accentColor={resolvedAccent} triggerKey={level} />
+      <div className="relative z-10 w-full max-w-md bg-[#111E21] border border-amber-300/25 rounded-2xl p-5 shadow-2xl levelup-card-enter">
         <div className="flex items-center gap-3.5 pb-4 border-b border-white/10">
           <PokemonPortrait
             dexId={visualDexId ?? starter.dexId}
@@ -72,11 +78,12 @@ export function LevelUpModal({
               id="level-up-title"
               className="font-display text-xl font-bold text-amber-300 leading-tight"
             >
-              Subiu para o Nível {level}
+              {t('Subiu para o Nível {level}', { level })}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Escolha um Golpe (TM) ou Item Tático para {displayName}
-              {isShiny ? ' ★' : ''}. Atributos vêm ao derrotar Chefes.
+              {t('Escolha um Golpe (TM) ou Item Tático para {name}. Atributos vêm ao derrotar Chefes.', {
+                name: `${displayName}${isShiny ? ' ★' : ''}`,
+              })}
             </p>
           </div>
         </div>
@@ -106,7 +113,7 @@ export function LevelUpModal({
                     {choice.typeTag && <GbaTypePlate type={choice.typeTag} compact />}
                   </div>
                   <span className="text-xs font-mono-tabular text-slate-400 shrink-0 hidden sm:inline">
-                    Tecla {index + 1}
+                    {t('Tecla {num}', { num: index + 1 })}
                   </span>
                 </div>
                 <p className="text-xs font-medium text-amber-300/90 mt-0.5">

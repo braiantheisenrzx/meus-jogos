@@ -44,6 +44,7 @@ import {
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait, ResilientArtwork } from './PokemonPortrait';
 import { PokemonTypeFilterBar, RpgStatIcon } from './UploadedIcons';
+import { useI18n } from '../game/i18n';
 
 export type ShopSection = 'gacha' | 'pokemon' | 'skins' | 'shiny' | 'upgrades';
 
@@ -79,6 +80,7 @@ export function ShopPanel({
   onUnlockOrEquipSkin,
   onClearSkin,
 }: ShopPanelProps) {
+  const { t, locale } = useI18n();
   const [section, setSection] = useState<ShopSection>(requestedSection ?? 'pokemon');
   const [gachaBanner, setGachaBanner] = useState<GachaBannerId>('legendary');
   const [gachaRarityFilter, setGachaRarityFilter] = useState<'all' | GachaRarity>('all');
@@ -291,14 +293,14 @@ export function ShopPanel({
         <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-100 leading-tight">
-              Loja da Guilda
+              {t('Loja da Guilda')}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Converta pontos · Pokémon, Skins, Shiny & Treino
+              {t('Converta pontos · Pokémon, Skins, Shiny & Treino')}
             </p>
           </div>
           <div className="text-right shrink-0">
-            <span className="block text-[11px] text-slate-400">Moedas</span>
+            <span className="block text-[11px] text-slate-400">{t('Moedas Coletadas')}</span>
             <span className="inline-flex items-center gap-1.5 font-mono-tabular text-base font-bold text-amber-300">
               <GbaItemSprite item="nugget" size={16} />
               <span>{progress.coinsBank}</span>
@@ -314,17 +316,17 @@ export function ShopPanel({
             <GbaItemSprite item="star_piece" size={20} />
             <div className="min-w-0">
               <h3 className="font-display text-sm font-bold text-slate-100 leading-tight">
-                Conversor de Pontuação
+                {t('Converter Pontos em Moedas')}
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {smallStepPts.toLocaleString('pt-BR')} pts = 10 moedas da loja
+                {smallStepPts.toLocaleString(locale)} pts = 10
               </p>
             </div>
           </div>
           <div className="text-right shrink-0">
-            <span className="block text-[11px] text-slate-400">Disponível</span>
+            <span className="block text-[11px] text-slate-400">Pts</span>
             <span className="font-mono-tabular text-sm font-bold text-emerald-300">
-              {progress.unconvertedScore.toLocaleString('pt-BR')} pts
+              {progress.unconvertedScore.toLocaleString(locale)} pts
             </span>
           </div>
         </div>
@@ -395,7 +397,7 @@ export function ShopPanel({
             }`}
           >
             <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span>Gacha</span>
+            <span>{t('Gacha')}</span>
           </button>
           <button
             type="button"
@@ -417,7 +419,7 @@ export function ShopPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Skins
+            {t('Skins')}
           </button>
           <button
             type="button"
@@ -428,7 +430,7 @@ export function ShopPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Shiny ★
+            {t('Shiny')} ★
           </button>
           <button
             type="button"
@@ -439,7 +441,7 @@ export function ShopPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Treino
+            {t('Treino')}
           </button>
         </div>
       </div>

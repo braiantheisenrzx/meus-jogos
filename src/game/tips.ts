@@ -2,7 +2,7 @@ import { GameMode, GbaItemId } from './types';
 
 export interface GameplayTip {
   id: string;
-  category: 'Combate' | 'Controles' | 'Arena' | 'Masmorra' | 'Defesa do Ovo' | 'História' | 'Progressão';
+  category: 'Combate' | 'Controles' | 'Arena' | 'Masmorra' | 'Defesa do Ovo' | 'História' | 'Árvore' | 'Progressão';
   title: string;
   body: string;
   itemIcon: GbaItemId;
@@ -170,6 +170,32 @@ export const GAMEPLAY_TIPS: GameplayTip[] = [
     body: 'Ao derrotar o chefe do capítulo e atravessar o Portal Dimensional, seu Pokémon recupera vida e entra no próximo bioma pronto para o novo desafio.',
     itemIcon: 'oran_berry',
     preferredMode: 'story',
+  },
+  {
+    id: 'skill_tree_three_branches',
+    category: 'Árvore',
+    title: '3 ramos puros: sem TMs nem melhorias da loja',
+    body: 'Na Árvore de Habilidades você começa do zero e investe Pontos de Habilidade (PH) em Ataque & Status (Veneno, Queimadura e Gelo), Defesa & Resistência Super Efetiva ou Mobilidade & Esquiva.',
+    itemIcon: 'star_piece',
+    beginnerFriendly: true,
+    preferredMode: 'skill_tree',
+  },
+  {
+    id: 'skill_tree_dodge_exclusive',
+    category: 'Árvore',
+    title: 'Esquiva exclusiva contra golpes Letais e Super Efetivos',
+    body: 'O ramo azul de Mobilidade desbloqueia a Esquiva exclusiva deste modo: ela dá chance de anular por completo ataques que seriam super efetivos ou letais!',
+    itemIcon: 'swift_scarf',
+    beginnerFriendly: true,
+    preferredMode: 'skill_tree',
+  },
+  {
+    id: 'skill_tree_hotkey_t',
+    category: 'Árvore',
+    title: 'Abra a Árvore a qualquer momento (Tecla T)',
+    body: 'Subir de nível dá +1 PH e derrotar chefes dá +2 PH. Você pode pressionar T ou tocar no botão Árvore no topo da tela para planejar seus caminhos quando quiser.',
+    itemIcon: 'rare_candy',
+    preferredMode: 'skill_tree',
   },
 ];
 

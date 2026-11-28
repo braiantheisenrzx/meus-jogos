@@ -40,6 +40,13 @@ export function PokemonPortrait({
     setStage(0);
   }, [dexId, emotion, isShiny, pokeApiSpriteId]);
 
+  useEffect(() => {
+    if (stage !== 4 || typeof window === 'undefined') return;
+    const handleOnline = () => setStage(0);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [stage]);
+
   if (stage === 4) {
     return (
       <div
@@ -130,6 +137,17 @@ export function ResilientArtwork({
   fallbackLabel,
 }: ResilientArtworkProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  useEffect(() => {
+    if (!failed || typeof window === 'undefined') return;
+    const handleOnline = () => setFailed(false);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [failed]);
 
   if (failed) {
     return (

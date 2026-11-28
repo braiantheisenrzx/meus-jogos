@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw } from 'lucide-react';
+import { useI18n } from '../game/i18n';
 import { pickRandomGameplayTip, type GameplayTip } from '../game/tips';
 import type { GameMode, StarterDefinition } from '../game/types';
 import { GbaItemSprite } from './GbaPixelIcons';
@@ -11,6 +12,7 @@ interface TitleTipBannerProps {
 }
 
 export function TitleTipBanner({ isNewPlayer, selectedMode }: TitleTipBannerProps) {
+  const { t } = useI18n();
   const [tip, setTip] = useState<GameplayTip>(() =>
     pickRandomGameplayTip({ isNewPlayer, mode: selectedMode })
   );
@@ -62,7 +64,7 @@ export function TitleTipBanner({ isNewPlayer, selectedMode }: TitleTipBannerProp
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[11px] text-amber-300 font-medium">
-              <span>{isNewPlayer ? 'Dica para Iniciantes' : 'Dica de Jogabilidade'}</span>
+              <span>{isNewPlayer ? t('Dica para Iniciantes') : t('Dica de Jogabilidade')}</span>
               <span className="text-slate-500" aria-hidden="true">
                 ·
               </span>
@@ -80,11 +82,11 @@ export function TitleTipBanner({ isNewPlayer, selectedMode }: TitleTipBannerProp
         <button
           type="button"
           onClick={cycleTip}
-          aria-label="Ver outra dica de jogabilidade"
+          aria-label={t('Outra dica')}
           className="min-h-[36px] px-2.5 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/10 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
         >
           <RefreshCw className="w-3 h-3 text-amber-300" aria-hidden="true" />
-          <span>Outra</span>
+          <span>{t('Outra')}</span>
         </button>
       </div>
     </section>
@@ -114,6 +116,7 @@ export function LoadingTipsOverlay({
   isNewPlayer,
   onComplete,
 }: LoadingTipsOverlayProps) {
+  const { t } = useI18n();
   const [tip, setTip] = useState<GameplayTip>(() =>
     pickRandomGameplayTip({ isNewPlayer, mode })
   );
@@ -160,6 +163,7 @@ export function LoadingTipsOverlay({
   const isArena = mode === 'arena';
   const isTd = mode === 'tower_defense';
   const isStory = mode === 'story';
+  const isSkillTree = mode === 'skill_tree';
 
   return (
     <div
@@ -183,12 +187,14 @@ export function LoadingTipsOverlay({
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-amber-300">
               {isStory
-                ? 'Preparando Modo História · Cap. 1'
-                : isTd
-                  ? 'Preparando Defesa do Ovo'
-                  : isArena
-                    ? 'Preparando Arena da Clareira'
-                    : 'Entrando na Masmorra'}
+                ? t('Preparando Modo História · Cap. 1')
+                : isSkillTree
+                  ? t('Preparando Árvore de Habilidades')
+                  : isTd
+                    ? t('Preparando Defesa do Ovo')
+                    : isArena
+                      ? t('Preparando Arena da Clareira')
+                      : t('Entrando na Masmorra')}
             </p>
             <h2 className="font-display text-xl font-bold text-slate-100 leading-tight truncate mt-0.5">
               {visualName}
@@ -196,10 +202,12 @@ export function LoadingTipsOverlay({
             </h2>
             <p className="text-xs text-slate-300 mt-0.5 truncate">
               {isStory
-                ? 'Trilha Dourada · Encontre a Pokébola Perdida'
-                : isTd
-                  ? 'Santuário do Ovo Pokémon · Estilo Bloons TD'
-                  : `${starter.signatureMoveName} · Super: ${starter.superMoveName}`}
+                ? t('Trilha Dourada · Encontre a Pokébola Perdida')
+                : isSkillTree
+                  ? t('Sem TMs nem melhorias da loja · 3 Ramos & Esquiva Exclusiva')
+                  : isTd
+                    ? t('Santuário do Ovo Pokémon · Estilo Bloons TD')
+                    : `${starter.signatureMoveName} · Super: ${starter.superMoveName}`}
             </p>
           </div>
         </div>
@@ -209,10 +217,12 @@ export function LoadingTipsOverlay({
           <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-300 mb-1.5">
             <span>
               {isStory
-                ? 'Carregando Trilha Dourada e capítulos...'
-                : isTd
-                  ? 'Preparando trilha e torres Pokémon...'
-                  : 'Carregando exploradores e golpes...'}
+                ? t('Carregando Trilha Dourada e capítulos...')
+                : isSkillTree
+                  ? t('Acendendo constelação de 3 ramos...')
+                  : isTd
+                    ? t('Preparando trilha e torres Pokémon...')
+                    : t('Carregando exploradores e golpes...')}
             </span>
             <span>{progressPct}%</span>
           </div>
@@ -221,7 +231,7 @@ export function LoadingTipsOverlay({
               className={`h-full transition-[width] duration-75 ${
                 isStory
                   ? 'bg-violet-400'
-                  : isTd
+                  : isSkillTree || isTd
                     ? 'bg-sky-400'
                     : isArena
                       ? 'bg-emerald-400'
@@ -240,7 +250,7 @@ export function LoadingTipsOverlay({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-[11px] text-amber-300 font-medium">
-                <span>Dica de Jogabilidade</span>
+                <span>{t('Dica de Jogabilidade')}</span>
                 <span className="text-slate-500" aria-hidden="true">
                   ·
                 </span>
@@ -272,7 +282,7 @@ export function LoadingTipsOverlay({
             className="min-h-[42px] px-3.5 rounded-xl bg-[#182B2F] hover:bg-[#1F373C] text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 border border-white/10 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400"
           >
             <RefreshCw className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            <span>Outra dica</span>
+            <span>{t('Outra dica')}</span>
           </button>
 
           <button
@@ -281,7 +291,7 @@ export function LoadingTipsOverlay({
             className={`min-h-[42px] px-4 rounded-xl text-[#0B1416] text-xs font-display font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-white ${
               isStory
                 ? 'bg-violet-400 hover:bg-violet-300'
-                : isTd
+                : isSkillTree || isTd
                   ? 'bg-sky-400 hover:bg-sky-300'
                   : isArena
                     ? 'bg-emerald-400 hover:bg-emerald-300'
@@ -289,7 +299,7 @@ export function LoadingTipsOverlay({
             }`}
           >
             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            <span>Começar agora</span>
+            <span>{t('Começar agora')}</span>
           </button>
         </div>
       </div>

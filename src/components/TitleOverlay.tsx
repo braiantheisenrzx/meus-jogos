@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Lock, LogIn, Map, Play, Search, SlidersHorizontal, Sparkles, Swords, Users, Volume2, VolumeX, X } from 'lucide-react';
+import { GitBranch, Globe, Lock, LogIn, Map, Play, Search, SlidersHorizontal, Sparkles, Swords, Users, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { getPvpMaxAmmo } from '../game/engine';
 import {
+  DIFFICULTY_CONFIGS,
+  DIFFICULTY_ORDER,
   IMAGE_ASSETS,
   PMDCOLLAB_WEB_URL,
   SCORE_PER_COIN,
@@ -17,7 +19,7 @@ import {
   resolveStarterVisual,
 } from '../game/storage';
 import { STORY_TOTAL_CHAPTERS } from '../game/storyMode';
-import { GameMode, PlayerProgress, StarterId } from '../game/types';
+import { GameDifficulty, GameMode, PlayerProgress, StarterId } from '../game/types';
 import {
   ALL_PLAYABLE_FILTER_TYPES,
   type UploadedTypeIconId,
@@ -35,15 +37,19 @@ import {
   PWAInstallGuideModal,
   PWAInstallHeaderButton,
 } from './PWAInstallUI';
+import { LANGUAGE_OPTIONS, useI18n } from '../game/i18n';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type { ShopSection } from './ShopPanel';
 
 interface TitleOverlayProps {
   progress: PlayerProgress;
   selectedMode: GameMode;
+  selectedDifficulty: GameDifficulty;
   user: User | null;
   authLoading: boolean;
   onSelectStarter: (id: StarterId) => void;
   onSelectMode: (mode: GameMode) => void;
+  onSelectDifficulty: (difficulty: GameDifficulty) => void;
   onToggleSelectedShiny: () => void;
   onStartGame: () => void;
   onOpenStoryChapters: () => void;
@@ -58,10 +64,12 @@ interface TitleOverlayProps {
 export function TitleOverlay({
   progress,
   selectedMode,
+  selectedDifficulty,
   user,
   authLoading,
   onSelectStarter,
   onSelectMode,
+  onSelectDifficulty,
   onToggleSelectedShiny,
   onStartGame,
   onOpenStoryChapters,
@@ -91,13 +99,24 @@ export function TitleOverlay({
   const convertibleCoins = Math.floor(progress.unconvertedScore / SCORE_PER_COIN);
   const isNewPlayer = progress.totalRuns < 3 || progress.bestScore < 1200;
 
+  const { lang, locale, setLang, t, typeLabel } = useI18n();
+  const isOnline = useOnlineStatus();
+  const currentLangOption =
+    LANGUAGE_OPTIONS.find((o) => o.code === lang) ?? LANGUAGE_OPTIONS[0];
+
+  const handleCycleLanguage = () => {
+    const idx = LANGUAGE_OPTIONS.findIndex((o) => o.code === lang);
+    const next = LANGUAGE_OPTIONS[(idx + 1) % LANGUAGE_OPTIONS.length];
+    setLang(next.code);
+  };
+
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [starterQuery, setStarterQuery] = useState('');
   const [starterTypeFilter, setStarterTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
 
   const availableTypeFilters = useMemo(() => {
     const present = new Set(STARTERS.map((s) => s.pokemonType));
-    return ALL_PLAYABLE_FILTER_TYPES.filter((t) => present.has(t.id));
+    return ALL_PLAYABLE_FILTER_TYPES.filter((tp) => present.has(tp.id));
   }, []);
 
   const filteredStarters = useMemo(() => {
@@ -110,11 +129,12 @@ export function TitleOverlay({
       return (
         st.name.toLowerCase().includes(q) ||
         st.typeLabel.toLowerCase().includes(q) ||
+        typeLabel(st.pokemonType).toLowerCase().includes(q) ||
         st.signatureMoveName.toLowerCase().includes(q) ||
         st.superMoveName.toLowerCase().includes(q)
       );
     });
-  }, [starterQuery, starterTypeFilter]);
+  }, [starterQuery, starterTypeFilter, typeLabel]);
 
   return (
     <div className="absolute inset-0 z-20 title-overlay-enter">
@@ -140,25 +160,25 @@ export function TitleOverlay({
             className="w-7 h-7 rounded-lg border border-sky-200/40 shadow-sm shrink-0 [image-rendering:pixelated]"
           />
           <span className="font-display text-sm font-bold tracking-tight text-amber-300 whitespace-nowrap">
-            Masmorra de Ondas
+            {t('Masmorra de Ondas')}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 text-xs font-mono-tabular text-slate-200">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs font-mono-tabular text-slate-200">
           <button
             type="button"
             onClick={() => onOpenShop('gacha')}
-            title="Abrir Gacha Pokémon"
+            title={t('Gacha')}
             className="min-h-[36px] px-2.5 rounded-lg bg-fuchsia-500/18 hover:bg-fuchsia-500/28 border border-fuchsia-400/45 inline-flex items-center gap-1 text-fuchsia-200 font-sans text-xs font-semibold whitespace-nowrap transition-colors"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            <span>Gacha</span>
+            <span>{t('Gacha')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onOpenShop()}
-            title="Abrir Loja da Guilda"
+            title={t('Loja da Guilda')}
             className="min-h-[36px] px-2 rounded-lg hover:bg-white/6 inline-flex items-center gap-1.5 text-amber-300 font-semibold whitespace-nowrap transition-colors"
           >
             <GbaItemSprite item="nugget" size={14} />
@@ -170,12 +190,17 @@ export function TitleOverlay({
           {!user ? (
             <button
               type="button"
-              disabled={authLoading}
+              disabled={authLoading || !isOnline}
               onClick={onSignIn}
-              className="min-h-[36px] px-2.5 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/12 text-slate-100 font-sans text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
+              title={!isOnline ? t('Sem internet · Modos solo funcionam normalmente') : t('Entrar')}
+              className="min-h-[36px] px-2.5 rounded-lg bg-[#16272B] hover:bg-[#1E353A] disabled:opacity-50 disabled:cursor-not-allowed border border-white/12 text-slate-100 font-sans text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
             >
-              <LogIn className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-              <span>{authLoading ? '...' : 'Entrar'}</span>
+              {!isOnline ? (
+                <WifiOff className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              ) : (
+                <LogIn className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              )}
+              <span>{!isOnline ? 'Offline' : authLoading ? '...' : t('Entrar')}</span>
             </button>
           ) : (
             <span className="hidden sm:inline font-sans text-xs text-emerald-300 truncate max-w-[120px]">
@@ -185,19 +210,30 @@ export function TitleOverlay({
 
           <button
             type="button"
+            onClick={handleCycleLanguage}
+            aria-label={`${t('Idioma')}: ${currentLangOption.label}`}
+            title={`${t('Idioma')}: ${currentLangOption.label}`}
+            className="min-h-[36px] px-2 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/12 text-sky-200 hover:text-amber-300 font-mono-tabular text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
+          >
+            <Globe className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+            <span>{currentLangOption.short}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenDisplaySettings}
-            aria-label="Configurar tela, rotação e transparência"
-            title="Tela, Rotação e Interface"
+            aria-label={t('Tela, Rotação e Interface')}
+            title={t('Tela, Rotação e Interface')}
             className="min-h-[36px] px-2 rounded-lg bg-[#16272B] hover:bg-[#1E353A] border border-white/12 text-slate-200 hover:text-amber-300 font-sans text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            <span className="hidden sm:inline">Tela</span>
+            <span className="hidden sm:inline">{t('Tela')}</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleSound}
-            aria-label={progress.soundEnabled ? 'Silenciar som' : 'Ativar som'}
+            aria-label={progress.soundEnabled ? t('Som: Ligado') : t('Som: Desligado')}
             className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center text-slate-200 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
           >
             {progress.soundEnabled ? (
@@ -213,15 +249,15 @@ export function TitleOverlay({
       <div className="relative z-10 flex-1 flex flex-col items-center px-4 sm:px-8 py-4 pb-20 lg:pb-8">
         <div className="w-full max-w-xl my-auto flex flex-col items-center text-center title-hero-enter">
           <p className="text-xs font-medium text-emerald-300 tracking-wide">
-            Fangame sem fins lucrativos · Sprites PMDCollab
+            {t('Fangame sem fins lucrativos · Sprites PMDCollab')}
           </p>
 
           <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-slate-50 tracking-tight mt-1.5 text-balance leading-[1.08]">
-            Sobreviva às Ondas da Masmorra
+            {t('Sobreviva às Ondas da Masmorra')}
           </h1>
 
           <p className="text-xs sm:text-sm text-slate-300 mt-2.5 max-w-md leading-relaxed">
-            Mire com o mouse e segure o clique esquerdo (ou use os 2 joysticks no mobile), acumule 10.000 pts e libere Evoluções, Megas e Gigantamax.
+            {t('Mire com o mouse e segure o clique esquerdo (ou use os 2 joysticks no mobile), acumule 10.000 pts e libere Evoluções, Megas e Gigantamax.')}
           </p>
 
           {/* In-App Home Screen Install Option (APK-like shortcut) */}
@@ -233,24 +269,31 @@ export function TitleOverlay({
               <span className="text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5">
                 <RpgStatIcon icon="target" size={14} />
                 <span>
-                  Escolha seu explorador ({progress.unlockedStarters.length}/{STARTERS.length})
+                  {t('Escolha seu explorador ({unlocked}/{total})', {
+                    unlocked: progress.unlockedStarters.length,
+                    total: STARTERS.length,
+                  })}
                 </span>
               </span>
               <span className="text-xs font-mono-tabular text-slate-300 inline-flex items-center gap-1.5">
                 {selectedMode === 'story' ? (
                   <span className="text-violet-300 font-semibold">
-                    Inicia com Pikachu · Escolha na Pokébola
+                    {t('Inicia com Pikachu · Escolha na Pokébola')}
                   </span>
                 ) : selectedMode === 'pvp' ? (
                   <span className="text-amber-300 font-semibold inline-flex items-center gap-1">
                     <RpgStatIcon icon="hp" size={13} />
                     {activeStarter.id === 'ditto' ? (
-                      <>PvP: Super 100% · {Math.round(activeStarter.baseHp * 2.6)} HP</>
+                      <>
+                        {t('PvP')}: Super 100% · {Math.round(activeStarter.baseHp * 2.6)} HP
+                      </>
                     ) : (
                       <>
-                        PvP: {getPvpMaxAmmo(activeStarter.id)}{' '}
-                        {getPvpMaxAmmo(activeStarter.id) === 1 ? 'munição' : 'munições'} ·{' '}
-                        {Math.round(activeStarter.baseHp * 2.6)} HP
+                        {t('PvP')}: {getPvpMaxAmmo(activeStarter.id)}{' '}
+                        {getPvpMaxAmmo(activeStarter.id) === 1
+                          ? t('munição')
+                          : t('munições')}{' '}
+                        · {Math.round(activeStarter.baseHp * 2.6)} HP
                       </>
                     )}
                   </span>
@@ -260,7 +303,8 @@ export function TitleOverlay({
                     <span>{activeStarter.baseHp + activeUpgrades.vitality * 15} HP</span>
                     {activeTrainingTotal > 0 ? (
                       <span className="text-emerald-300 inline-flex items-center gap-0.5">
-                        · <RpgStatIcon icon="stats" size={12} /> Nv.{activeTrainingTotal}
+                        · <RpgStatIcon icon="stats" size={12} />{' '}
+                        {t('Nv.{level}', { level: activeTrainingTotal })}
                       </span>
                     ) : null}
                   </span>
@@ -279,15 +323,15 @@ export function TitleOverlay({
                   type="text"
                   value={starterQuery}
                   onChange={(e) => setStarterQuery(e.target.value)}
-                  placeholder="Pesquisar Pokémon, tipo ou golpe..."
-                  aria-label="Pesquisar Pokémon"
+                  placeholder={t('Pesquisar Pokémon, tipo ou golpe...')}
+                  aria-label={t('Pesquisar Pokémon, tipo ou golpe...')}
                   className="w-full min-h-[34px] pl-8 pr-8 rounded-xl bg-[#0B1417] border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/70"
                 />
                 {starterQuery && (
                   <button
                     type="button"
                     onClick={() => setStarterQuery('')}
-                    aria-label="Limpar pesquisa"
+                    aria-label={t('Fechar')}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-0.5 rounded"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -304,7 +348,7 @@ export function TitleOverlay({
 
             {filteredStarters.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-400">
-                Nenhum Pokémon encontrado com esse filtro.
+                {t('Nenhum Pokémon encontrado com esse filtro.')}
               </div>
             ) : (
             <div className="grid grid-cols-6 gap-1.5 max-h-[228px] overflow-y-auto panel-scroll pr-0.5">
@@ -469,12 +513,12 @@ export function TitleOverlay({
                         onClick={() => onOpenShop('skins')}
                         className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2"
                       >
-                        Evoluções / Megas / Shiny na Loja
+                        {t('Evoluções / Megas / Shiny na Loja')}
                       </button>
                     ) : (
                       <span>
-                        Skins: {activeStarterScore.toLocaleString('pt-BR')} /{' '}
-                        {SKIN_UNLOCK_SCORE_THRESHOLD.toLocaleString('pt-BR')} pts
+                        {t('Skins')}: {activeStarterScore.toLocaleString(locale)} /{' '}
+                        {SKIN_UNLOCK_SCORE_THRESHOLD.toLocaleString(locale)} pts
                       </span>
                     )}
                   </p>
@@ -524,19 +568,28 @@ export function TitleOverlay({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-display font-bold text-sm text-slate-50">
-                      Modo História
+                      {t('Modo História')}
                     </span>
                     <span className="text-[10px] font-mono-tabular font-semibold text-violet-300">
-                      {STORY_TOTAL_CHAPTERS} Mapas Novos
+                      {t('{count} Mapas Novos', { count: STORY_TOTAL_CHAPTERS })}
                       {(progress.storyHighestChapter ?? 0) > 0
-                        ? ` · Cap. ${progress.storyHighestChapter}/${STORY_TOTAL_CHAPTERS}`
+                        ? ` · ${t('Cap. {curr}/{total}', {
+                            curr: progress.storyHighestChapter ?? 0,
+                            total: STORY_TOTAL_CHAPTERS,
+                          })}`
                         : ''}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
                     {progress.storyCompletionRewardClaimed
-                      ? `${STORY_TOTAL_CHAPTERS} capítulos com mapas, inimigos e chefes inéditos (sem Lendários ou Míticos).`
-                      : `Comece com Pikachu, encontre a Pokébola Perdida e vença os ${STORY_TOTAL_CHAPTERS} capítulos (sem Lendários/Míticos) para ganhar 1 Pokémon novo!`}
+                      ? t(
+                          '{count} capítulos com mapas, inimigos e chefes inéditos (sem Lendários ou Míticos).',
+                          { count: STORY_TOTAL_CHAPTERS }
+                        )
+                      : t(
+                          'Comece com Pikachu, encontre a Pokébola Perdida e vença os {count} capítulos (sem Lendários/Míticos) para ganhar 1 Pokémon novo!',
+                          { count: STORY_TOTAL_CHAPTERS }
+                        )}
                   </p>
                 </div>
               </div>
@@ -546,8 +599,46 @@ export function TitleOverlay({
                 }`}
               >
                 {(progress.storyCompletions ?? 0) > 0
-                  ? `${progress.storyCompletions}× Concluído`
-                  : 'Campanha'}
+                  ? t('{count}× Concluído', { count: progress.storyCompletions ?? 0 })
+                  : t('Campanha')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectMode('skill_tree')}
+              className={`col-span-2 min-h-[68px] p-3 rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-sky-400 flex items-center justify-between gap-3 ${
+                selectedMode === 'skill_tree'
+                  ? 'bg-gradient-to-r from-[#132232]/95 via-[#142926]/95 to-[#2B171D]/95 border-sky-400 shadow-sm'
+                  : 'bg-[#101D20]/88 border-sky-400/25 hover:border-sky-400/55'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-[#0D1620] border border-sky-400/40 flex items-center justify-center shrink-0">
+                  <GitBranch className="w-5 h-5 text-sky-300" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-display font-bold text-sm text-slate-50">
+                      {t('Árvore de Habilidades')}
+                    </span>
+                    <span className="text-[10px] font-mono-tabular font-semibold text-sky-300">
+                      {t('3 Ramos · Sem TMs · Esquiva Exclusiva')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                    {t(
+                      'Sem TMs nem melhorias da loja · Evolua Dano/Status (Veneno, Fogo, Gelo), Defesa/Resistência Super Efetiva e Mobilidade/Dash com Esquiva.'
+                    )}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-[10px] font-mono-tabular font-semibold shrink-0 hidden sm:inline ${
+                  selectedMode === 'skill_tree' ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              >
+                {t('Novo Modo')}
               </span>
             </button>
 
@@ -562,18 +653,18 @@ export function TitleOverlay({
             >
               <div className="flex items-center justify-between gap-2 w-full">
                 <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
-                  Masmorra
+                  {t('Masmorra')}
                 </span>
                 <span
                   className={`text-[10px] font-mono-tabular font-semibold ${
                     selectedMode === 'dungeon' ? 'text-amber-300' : 'text-slate-400'
                   }`}
                 >
-                  Clássico
+                  {t('Clássico')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 leading-snug mt-1">
-                Mapa amplo, TMs e chefes a cada 3 ondas.
+                {t('Mapa amplo, TMs e chefes a cada 3 ondas.')}
               </p>
             </button>
 
@@ -588,18 +679,18 @@ export function TitleOverlay({
             >
               <div className="flex items-center justify-between gap-2 w-full">
                 <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
-                  Arena
+                  {t('Arena')}
                 </span>
                 <span
                   className={`text-[10px] font-mono-tabular font-semibold ${
                     selectedMode === 'arena' ? 'text-emerald-300' : 'text-slate-400'
                   }`}
                 >
-                  Solo / Co-op 2–3
+                  {t('Solo / Co-op 2–3')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 leading-snug mt-1">
-                Local aberto, salas públicas/privadas e chefes 2× HP no Co-op.
+                {t('Local aberto, salas públicas/privadas e chefes 2× HP no Co-op.')}
               </p>
             </button>
 
@@ -614,18 +705,18 @@ export function TitleOverlay({
             >
               <div className="flex items-center justify-between gap-2 w-full">
                 <span className="font-display font-bold text-xs sm:text-sm text-slate-100">
-                  PvP
+                  {t('PvP')}
                 </span>
                 <span
                   className={`text-[10px] font-mono-tabular font-semibold ${
                     selectedMode === 'pvp' ? 'text-rose-300' : 'text-slate-400'
                   }`}
                 >
-                  3 Rodadas · 2–3J
+                  {t('3 Rodadas · 2–3J')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 leading-snug mt-1">
-                Local aberto · Duelos equilibrados em 3 rodadas.
+                {t('Local aberto · Duelos equilibrados em 3 rodadas.')}
               </p>
             </button>
 
@@ -633,56 +724,155 @@ export function TitleOverlay({
               type="button"
               disabled
               aria-disabled="true"
-              title="Modo Defesa do Ovo (Tower Defense) temporariamente bloqueado"
+              title={t('Tower Defense temporariamente bloqueado.')}
               className="min-h-[68px] p-3 rounded-xl border bg-[#0C1518]/75 border-white/8 opacity-55 cursor-not-allowed flex flex-col justify-between"
             >
               <div className="flex items-center justify-between gap-2 w-full">
                 <span className="font-display font-bold text-xs sm:text-sm text-slate-400 inline-flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                  <span>Defesa do Ovo</span>
+                  <span>{t('Defesa do Ovo')}</span>
                 </span>
                 <span className="text-[10px] font-mono-tabular font-semibold text-slate-500">
-                  Bloqueado
+                  {t('Bloqueado')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 leading-snug mt-1">
-                Tower Defense temporariamente bloqueado.
+                {t('Tower Defense temporariamente bloqueado.')}
               </p>
             </button>
           </div>
+
+          {/* Difficulty Selector (Fácil / Normal / Difícil) with enemy scaling & score multiplier */}
+          {selectedMode !== 'pvp' && (() => {
+            const activeDiff = DIFFICULTY_CONFIGS[selectedDifficulty];
+            const formatPct = (mult: number) => {
+              const delta = Math.round((mult - 1) * 100);
+              if (delta === 0) return '100%';
+              return `${delta > 0 ? '+' : ''}${delta}%`;
+            };
+            return (
+              <div className="w-full mt-3 p-2.5 rounded-xl bg-[#0E191C]/90 border border-white/10">
+                <div className="flex items-center justify-between gap-2 mb-2 px-0.5">
+                  <span className="text-[11px] font-display font-bold uppercase tracking-wider text-slate-300">
+                    {t('Dificuldade')}
+                  </span>
+                  <span
+                    className={`text-[11px] font-mono-tabular font-semibold ${
+                      selectedDifficulty === 'hard'
+                        ? 'text-rose-300'
+                        : selectedDifficulty === 'easy'
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {t('Bônus de Pontos')}: {activeDiff.scoreMult.toFixed(1)}×
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-1.5"
+                  role="radiogroup"
+                  aria-label={t('Dificuldade')}
+                >
+                  {DIFFICULTY_ORDER.map((diffId) => {
+                    const cfg = DIFFICULTY_CONFIGS[diffId];
+                    const isSelected = selectedDifficulty === diffId;
+                    const activeClass =
+                      diffId === 'easy'
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-sm'
+                        : diffId === 'hard'
+                          ? 'bg-rose-500/20 border-rose-400 text-rose-200 shadow-sm'
+                          : 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm';
+                    const multClass =
+                      diffId === 'easy'
+                        ? isSelected
+                          ? 'text-emerald-300'
+                          : 'text-slate-400'
+                        : diffId === 'hard'
+                          ? isSelected
+                            ? 'text-rose-300'
+                            : 'text-slate-400'
+                          : isSelected
+                            ? 'text-amber-300'
+                            : 'text-slate-400';
+                    return (
+                      <button
+                        key={diffId}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => onSelectDifficulty(diffId)}
+                        className={`min-h-[44px] px-2.5 py-1.5 rounded-lg border transition-all flex flex-col items-center justify-center focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                          isSelected
+                            ? activeClass
+                            : 'bg-[#122024]/85 border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="font-display font-bold text-xs leading-tight">
+                          {t(cfg.label)}
+                        </span>
+                        <span className={`text-[10px] font-mono-tabular font-semibold ${multClass}`}>
+                          {cfg.scoreMult.toFixed(1)}× pts
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[11px] font-mono-tabular text-slate-400 text-center">
+                  {t('Inimigos: {hp} Vida · {dmg} Dano · Pontuação: {score}', {
+                    hp: formatPct(activeDiff.enemyHpMult),
+                    dmg: formatPct(activeDiff.enemyDamageMult),
+                    score: `${activeDiff.scoreMult.toFixed(1)}×`,
+                  })}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Primary Single High-Contrast Action */}
           <div className="w-full mt-3.5 flex flex-col items-center gap-2.5">
             <button
               type="button"
+              disabled={selectedMode === 'pvp' && !isOnline}
               onClick={selectedMode === 'pvp' ? onOpenPvpLobby : onStartGame}
-              className={`w-full min-h-[52px] px-6 py-3 rounded-xl active:scale-[0.98] text-[#0B1416] font-display font-bold text-base flex items-center justify-center gap-2 shadow-lg transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white ${
+              className={`w-full min-h-[52px] px-6 py-3 rounded-xl active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed text-[#0B1416] font-display font-bold text-base flex items-center justify-center gap-2 shadow-lg transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white ${
                 selectedMode === 'story'
                   ? 'bg-violet-400 hover:bg-violet-300 shadow-violet-950/30'
-                  : selectedMode === 'pvp'
-                    ? 'bg-rose-400 hover:bg-rose-300 shadow-rose-950/30'
-                    : selectedMode === 'tower_defense'
-                      ? 'bg-sky-400 hover:bg-sky-300 shadow-sky-950/30'
-                      : selectedMode === 'arena'
-                        ? 'bg-emerald-400 hover:bg-emerald-300 shadow-emerald-950/30'
-                        : 'bg-amber-400 hover:bg-amber-300 shadow-amber-950/30'
+                  : selectedMode === 'skill_tree'
+                    ? 'bg-sky-400 hover:bg-sky-300 shadow-sky-950/30'
+                    : selectedMode === 'pvp'
+                      ? 'bg-rose-400 hover:bg-rose-300 shadow-rose-950/30'
+                      : selectedMode === 'tower_defense'
+                        ? 'bg-sky-400 hover:bg-sky-300 shadow-sky-950/30'
+                        : selectedMode === 'arena'
+                          ? 'bg-emerald-400 hover:bg-emerald-300 shadow-emerald-950/30'
+                          : 'bg-amber-400 hover:bg-amber-300 shadow-amber-950/30'
               }`}
             >
               {selectedMode === 'pvp' ? (
-                <Swords className="w-5 h-5" aria-hidden="true" />
+                !isOnline ? (
+                  <WifiOff className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <Swords className="w-5 h-5" aria-hidden="true" />
+                )
+              ) : selectedMode === 'skill_tree' ? (
+                <GitBranch className="w-5 h-5" aria-hidden="true" />
               ) : (
                 <Play className="w-5 h-5 fill-current" aria-hidden="true" />
               )}
               <span>
                 {selectedMode === 'story'
-                  ? 'Iniciar Modo História'
-                  : selectedMode === 'pvp'
-                    ? 'Abrir Salas PvP (3 Rodadas)'
-                    : selectedMode === 'tower_defense'
-                      ? 'Proteger o Ovo'
-                      : selectedMode === 'arena'
-                        ? 'Iniciar Arena Solo'
-                        : 'Iniciar Expedição'}
+                  ? t('Iniciar Modo História')
+                  : selectedMode === 'skill_tree'
+                    ? t('Iniciar Árvore de Habilidades')
+                    : selectedMode === 'pvp'
+                      ? !isOnline
+                        ? t('Requer internet para salas online (Co-op / PvP)')
+                        : t('Abrir Salas PvP (3 Rodadas)')
+                      : selectedMode === 'tower_defense'
+                        ? t('Proteger o Ovo')
+                        : selectedMode === 'arena'
+                          ? t('Iniciar Arena Solo')
+                          : t('Iniciar Expedição')}
               </span>
             </button>
 
@@ -693,18 +883,31 @@ export function TitleOverlay({
                 className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1D1631] hover:bg-[#281E42] active:scale-[0.98] border border-violet-400/45 text-violet-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-violet-300"
               >
                 <Map className="w-4 h-4 text-violet-300" aria-hidden="true" />
-                <span>Ver Mapa dos {STORY_TOTAL_CHAPTERS} Capítulos (Escolher Capítulo)</span>
+                <span>
+                  {t('Ver Mapa dos {count} Capítulos (Escolher Capítulo)', {
+                    count: STORY_TOTAL_CHAPTERS,
+                  })}
+                </span>
               </button>
             )}
 
             {selectedMode === 'arena' && (
               <button
                 type="button"
+                disabled={!isOnline}
                 onClick={onOpenArenaCoop}
-                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#13292D] hover:bg-[#1B3A40] active:scale-[0.98] border border-emerald-400/45 text-emerald-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-300"
+                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#13292D] hover:bg-[#1B3A40] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] border border-emerald-400/45 text-emerald-200 font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-emerald-300"
               >
-                <Users className="w-4 h-4 text-emerald-300" aria-hidden="true" />
-                <span>Arena Co-op (2–3 Jogadores · Salas & Códigos)</span>
+                {!isOnline ? (
+                  <WifiOff className="w-4 h-4 text-amber-300" aria-hidden="true" />
+                ) : (
+                  <Users className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+                )}
+                <span>
+                  {!isOnline
+                    ? t('Requer internet para salas online (Co-op / PvP)')
+                    : t('Arena Co-op (2–3 Jogadores · Salas & Códigos)')}
+                </span>
               </button>
             )}
 
@@ -716,16 +919,22 @@ export function TitleOverlay({
               >
                 <GbaItemSprite item="star_piece" size={14} />
                 <span>
-                  {progress.unconvertedScore.toLocaleString('pt-BR')} pts prontos para converter (+
-                  {convertibleCoins} moedas na Loja)
+                  {t('{score} pts prontos para converter (+{coins} moedas na Loja)', {
+                    score: progress.unconvertedScore.toLocaleString(locale),
+                    coins: convertibleCoins,
+                  })}
                 </span>
               </button>
             )}
 
             <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-400 font-mono-tabular">
-              <span>Recorde: {progress.bestScore.toLocaleString('pt-BR')} pts</span>
+              <span>
+                {t('Recorde: {score} pts', {
+                  score: progress.bestScore.toLocaleString(locale),
+                })}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>Onda {progress.bestWave}</span>
+              <span>{t('Onda {wave}', { wave: progress.bestWave })}</span>
               <span aria-hidden="true">·</span>
               <a
                 href={PMDCOLLAB_WEB_URL}

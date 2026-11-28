@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { LogIn, LogOut, Search, Trophy, X } from 'lucide-react';
+import { LogIn, LogOut, Search, Trophy, WifiOff, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import {
-  GBA_TYPE_META,
+  DIFFICULTY_CONFIGS,
+  DIFFICULTY_ORDER,
   PLAYABLE_TYPES,
   STARTERS,
   getCurrentIsoWeekKey,
+  getDifficultyConfig,
 } from '../game/constants';
+import { useI18n } from '../game/i18n';
 import {
+  GameDifficulty,
   GameMode,
   PokemonTypeId,
   PvpVictoryEntry,
   RankingEntry,
 } from '../game/types';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
 
@@ -36,6 +41,8 @@ interface RankingPanelProps {
   pvpRankingsLoading: boolean;
   pvpRankingsError: string | null;
   requestedBoardMode?: GameMode;
+  requestedDifficulty?: GameDifficulty;
+  selectedDifficulty?: GameDifficulty;
   boardModeRequestNonce?: number;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -59,13 +66,22 @@ export function RankingPanel({
   pvpRankingsLoading,
   pvpRankingsError,
   requestedBoardMode,
+  requestedDifficulty,
+  selectedDifficulty = 'normal',
   boardModeRequestNonce,
   onSignIn,
   onSignOut,
   onUpdateDisplayName,
 }: RankingPanelProps) {
+  const { t, locale, typeLabel } = useI18n();
+  const isOnline = useOnlineStatus();
   const [boardMode, setBoardMode] = useState<GameMode>(
-    requestedBoardMode && requestedBoardMode !== 'story' ? requestedBoardMode : 'dungeon'
+    requestedBoardMode && requestedBoardMode !== 'story' && requestedBoardMode !== 'skill_tree'
+      ? requestedBoardMode
+      : 'dungeon'
+  );
+  const [boardDifficulty, setBoardDifficulty] = useState<GameDifficulty>(
+    requestedDifficulty ?? selectedDifficulty
   );
   const [scope, setScope] = useState<RankingScope>('global');
   const [selectedType, setSelectedType] = useState<PokemonTypeId>('electric');
@@ -75,13 +91,25 @@ export function RankingPanel({
   const myRowRef = useRef<HTMLLIElement | null>(null);
 
   useEffect(() => {
+    setBoardDifficulty(selectedDifficulty);
+  }, [selectedDifficulty]);
+
+  useEffect(() => {
     if (!requestedBoardMode || !boardModeRequestNonce) return;
-    setBoardMode(requestedBoardMode === 'story' ? 'dungeon' : requestedBoardMode);
+    setBoardMode(
+      requestedBoardMode === 'story' || requestedBoardMode === 'skill_tree'
+        ? 'dungeon'
+        : requestedBoardMode
+    );
+    if (requestedDifficulty) {
+      setBoardDifficulty(requestedDifficulty);
+    }
     setSearchQuery('');
-  }, [requestedBoardMode, boardModeRequestNonce]);
+  }, [requestedBoardMode, requestedDifficulty, boardModeRequestNonce]);
 
   const currentWeekKey = getCurrentIsoWeekKey();
   const isPvpBoard = boardMode === 'pvp';
+  const activeDifficultyCfg = getDifficultyConfig(boardDifficulty);
   const activeEntries =
     boardMode === 'tower_defense'
       ? tdEntries
@@ -179,11 +207,14 @@ export function RankingPanel({
       return aggregated.map((entry, idx) => ({ entry, rank: idx + 1 }));
     }
 
-    let list = activeEntries;
+    // Separate rankings strictly by difficulty (legacy entries without difficulty belong to 'normal')
+    let list = activeEntries.filter(
+      (e) => (e.difficulty ?? 'normal') === boardDifficulty
+    );
     if (scope === 'weekly') {
-      list = activeEntries.filter((e) => e.weekKey === currentWeekKey);
+      list = list.filter((e) => e.weekKey === currentWeekKey);
     } else if (scope === 'type') {
-      list = activeEntries.filter((e) => e.pokemonType === selectedType);
+      list = list.filter((e) => e.pokemonType === selectedType);
     }
     const sorted = [...list].sort(
       (a, b) =>
@@ -207,7 +238,15 @@ export function RankingPanel({
       entry,
       rank: idx + 1,
     }));
-  }, [boardMode, pvpEntries, activeEntries, scope, selectedType, currentWeekKey]);
+  }, [
+    boardMode,
+    boardDifficulty,
+    pvpEntries,
+    activeEntries,
+    scope,
+    selectedType,
+    currentWeekKey,
+  ]);
 
   const myRankedEntry = useMemo(() => {
     if (!user) return null;
@@ -252,6 +291,13 @@ export function RankingPanel({
     setSearchQuery('');
   };
 
+  const handleSelectDifficulty = (nextDiff: GameDifficulty) => {
+    if (nextDiff === boardDifficulty) return;
+    soundEngine.playUi('filter_select');
+    setBoardDifficulty(nextDiff);
+    setSearchQuery('');
+  };
+
   const handleSelectScope = (nextScope: RankingScope) => {
     if (nextScope === scope) return;
     soundEngine.playUi('tab_switch');
@@ -282,11 +328,13 @@ export function RankingPanel({
             <p className="text-xs text-slate-400 mt-0.5">
               {boardMode === 'pvp'
                 ? 'PvP · Mais Vitórias'
-                : boardMode === 'tower_defense'
-                  ? 'Defesa do Ovo'
-                  : boardMode === 'arena'
-                    ? 'Arena da Clareira'
-                    : 'Masmorra'}{' '}
+                : `${
+                    boardMode === 'tower_defense'
+                      ? 'Defesa do Ovo'
+                      : boardMode === 'arena'
+                        ? 'Arena da Clareira'
+                        : 'Masmorra'
+                  } · ${t(activeDifficultyCfg.label)} (${activeDifficultyCfg.scoreMult.toFixed(1)}×)`}{' '}
               · Global · Semanal ({currentWeekKey}) · Por Tipo
             </p>
           </div>
@@ -305,7 +353,14 @@ export function RankingPanel({
         </div>
 
         <div className="mt-3 pt-3 border-t border-white/8">
-          {!user ? (
+          {!isOnline ? (
+            <div className="px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs text-amber-200 flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <span className="leading-snug">
+                {t('Modo Offline — o ranking online sincroniza quando você reconectar.')}
+              </span>
+            </div>
+          ) : !user ? (
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-slate-300 leading-snug">
                 Entre com Google para publicar seus recordes no ranking e salvar suas moedas e Shinies na nuvem.
@@ -317,7 +372,7 @@ export function RankingPanel({
                 className="min-h-[44px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-[#0B1416] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-white"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{authLoading ? 'Entrando...' : 'Entrar'}</span>
+                <span>{authLoading ? '...' : t('Entrar')}</span>
               </button>
             </div>
           ) : (
@@ -397,7 +452,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Masmorra
+            {t('Masmorra')}
           </button>
           <button
             type="button"
@@ -408,7 +463,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Arena
+            {t('Arena')}
           </button>
           <button
             type="button"
@@ -419,7 +474,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            PvP
+            {t('PvP')}
           </button>
           <button
             type="button"
@@ -430,9 +485,60 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Def. Ovo
+            {t('Defesa do Ovo')}
           </button>
         </div>
+
+        {/* Difficulty Ranking Tabs (separate rankings for Fácil / Normal / Difícil) */}
+        {!isPvpBoard && (
+          <div
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0B1416] border border-white/10"
+            role="tablist"
+            aria-label={t('Dificuldade')}
+          >
+            {DIFFICULTY_ORDER.map((diffId) => {
+              const cfg = DIFFICULTY_CONFIGS[diffId];
+              const active = boardDifficulty === diffId;
+              const activeStyles =
+                diffId === 'easy'
+                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 shadow-xs'
+                  : diffId === 'hard'
+                    ? 'bg-rose-500/20 text-rose-200 border border-rose-400/40 shadow-xs'
+                    : 'bg-amber-500/20 text-amber-200 border border-amber-400/40 shadow-xs';
+              const multStyles =
+                diffId === 'easy'
+                  ? active
+                    ? 'text-emerald-300'
+                    : 'text-slate-500'
+                  : diffId === 'hard'
+                    ? active
+                      ? 'text-rose-300'
+                      : 'text-slate-500'
+                    : active
+                      ? 'text-amber-300'
+                      : 'text-slate-500';
+              return (
+                <button
+                  key={diffId}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleSelectDifficulty(diffId)}
+                  className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                    active
+                      ? activeStyles
+                      : 'border border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span>{t(cfg.label)}</span>
+                  <span className={`font-mono-tabular text-[10px] ${multStyles}`}>
+                    {cfg.scoreMult.toFixed(1)}×
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0B1416] border border-white/8">
           <button
@@ -444,7 +550,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Global
+            {t('Global')}
           </button>
           <button
             type="button"
@@ -455,7 +561,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Semanal
+            {t('Semanal')}
           </button>
           <button
             type="button"
@@ -466,7 +572,7 @@ export function RankingPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Por Tipo
+            {t('Por Tipo')}
           </button>
         </div>
 
@@ -510,27 +616,29 @@ export function RankingPanel({
               {scope === 'weekly'
                 ? isPvpBoard
                   ? `Nenhuma vitória PvP na semana ${currentWeekKey}`
-                  : `Nenhum placar na semana ${currentWeekKey}`
+                  : `Nenhum placar no ${t(activeDifficultyCfg.label)} na semana ${currentWeekKey}`
                 : scope === 'type'
                   ? isPvpBoard
-                    ? `Nenhuma vitória PvP do tipo ${GBA_TYPE_META[selectedType].labelPt}`
-                    : `Nenhum registro do tipo ${GBA_TYPE_META[selectedType].labelPt}`
+                    ? `Nenhuma vitória PvP · ${typeLabel(selectedType)}`
+                    : `${typeLabel(selectedType)} · ${t(activeDifficultyCfg.label)} · 0`
                   : boardMode === 'pvp'
                     ? 'O ranking PvP aguarda o primeiro campeão'
                     : boardMode === 'tower_defense'
-                      ? 'O ranking Defesa do Ovo aguarda o primeiro campeão'
+                      ? `O ranking Defesa do Ovo (${t(activeDifficultyCfg.label)}) aguarda o primeiro campeão`
                       : boardMode === 'arena'
-                        ? 'O ranking da Arena aguarda o primeiro campeão'
-                        : 'O ranking global aguarda o primeiro campeão'}
+                        ? `O ranking da Arena (${t(activeDifficultyCfg.label)}) aguarda o primeiro campeão`
+                        : `O ranking ${t(activeDifficultyCfg.label)} aguarda o primeiro campeão`}
             </p>
             <p className="text-xs text-slate-400">
-              {boardMode === 'pvp'
-                ? 'Entre com Google e vença uma partida PvP de 3 rodadas para registrar suas vitórias aqui.'
-                : boardMode === 'tower_defense'
-                  ? 'Entre com Google e conclua uma partida na Defesa do Ovo para registrar sua pontuação aqui.'
-                  : boardMode === 'arena'
-                    ? 'Entre com Google e conclua uma partida na Arena da Clareira para registrar sua pontuação aqui.'
-                    : 'Entre com Google e conclua uma expedição para registrar sua pontuação aqui.'}
+              {!isOnline
+                ? t('Modo Offline — o ranking online sincroniza quando você reconectar.')
+                : boardMode === 'pvp'
+                  ? 'Entre com Google e vença uma partida PvP de 3 rodadas para registrar suas vitórias aqui.'
+                  : boardMode === 'tower_defense'
+                    ? `Entre com Google e conclua uma partida na Defesa do Ovo (${t(activeDifficultyCfg.label)}) para registrar sua pontuação aqui.`
+                    : boardMode === 'arena'
+                      ? `Entre com Google e conclua uma partida na Arena da Clareira (${t(activeDifficultyCfg.label)}) para registrar sua pontuação aqui.`
+                      : `Entre com Google e conclua uma expedição no modo ${t(activeDifficultyCfg.label)} para registrar sua pontuação aqui.`}
             </p>
           </div>
         ) : (
@@ -538,7 +646,7 @@ export function RankingPanel({
             {/* Total Ranked Count & Quick Jump to Player Position */}
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="font-mono-tabular text-slate-400">
-                {rankedEntries.length.toLocaleString('pt-BR')}{' '}
+                {rankedEntries.length.toLocaleString(locale)}{' '}
                 {scope === 'type' && !isPvpBoard
                   ? rankedEntries.length === 1
                     ? 'registro'

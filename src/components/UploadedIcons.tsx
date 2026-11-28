@@ -10,6 +10,7 @@ import {
   getUploadedTypeSprite,
   subscribeUploadedSheets,
 } from '../game/uploadedIconSheets';
+import { useI18n } from '../game/i18n';
 
 const TYPE_FALLBACK_COLOR: Record<UploadedTypeIconId, string> = {
   normal: '#94A3B8',
@@ -223,16 +224,17 @@ export function PokemonTypeFilterBar({
   onSelectType: (next: 'all' | UploadedTypeIconId) => void;
   compact?: boolean;
 }) {
+  const { t, typeLabel } = useI18n();
   return (
     <div
       className="flex items-center gap-1 overflow-x-auto pb-1 panel-scroll"
       role="group"
-      aria-label="Filtrar por tipo elemental"
+      aria-label={t('Por Tipo')}
     >
       <button
         type="button"
         onClick={() => onSelectType('all')}
-        title="Mostrar todos os tipos"
+        title={t('Todos')}
         className={`shrink-0 inline-flex items-center gap-1 rounded-lg border font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
           compact ? 'min-h-[30px] px-2 text-[11px]' : 'min-h-[34px] px-2.5 text-xs'
         } ${
@@ -242,17 +244,18 @@ export function PokemonTypeFilterBar({
         }`}
       >
         <RpgStatIcon icon="orb" size={compact ? 14 : 16} />
-        <span>Todos</span>
+        <span>{t('Todos')}</span>
       </button>
 
-      {types.map((t) => {
-        const active = selectedType === t.id;
+      {types.map((tp) => {
+        const active = selectedType === tp.id;
+        const localized = typeLabel(tp.id);
         return (
           <button
-            key={t.id}
+            key={tp.id}
             type="button"
-            onClick={() => onSelectType(active ? 'all' : t.id)}
-            title={`Filtrar tipo ${t.label}`}
+            onClick={() => onSelectType(active ? 'all' : tp.id)}
+            title={localized}
             aria-pressed={active}
             className={`shrink-0 inline-flex items-center gap-1 rounded-lg border font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
               compact ? 'min-h-[30px] px-1.5 text-[11px]' : 'min-h-[34px] px-2 text-xs'
@@ -262,8 +265,8 @@ export function PokemonTypeFilterBar({
                 : 'bg-[#0B1417] border-white/10 text-slate-300 hover:border-white/25 hover:text-slate-100'
             }`}
           >
-            <PokemonTypeIcon type={t.id} size={compact ? 15 : 17} />
-            <span className={compact ? 'hidden sm:inline' : ''}>{t.label}</span>
+            <PokemonTypeIcon type={tp.id} size={compact ? 15 : 17} />
+            <span className={compact ? 'hidden sm:inline' : ''}>{localized}</span>
           </button>
         );
       })}

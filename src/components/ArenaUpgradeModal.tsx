@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useI18n } from '../game/i18n';
 import {
   ArenaUpgradeId,
   ArenaUpgradePayload,
@@ -32,6 +33,7 @@ export function ArenaUpgradeModal({
   maxHp,
   onSelect,
 }: ArenaUpgradeModalProps) {
+  const { t } = useI18n();
   const displayName = visualName ?? starter.name;
 
   useEffect(() => {
@@ -78,20 +80,27 @@ export function ArenaUpgradeModal({
           <div className="min-w-0">
             <p className="text-[11px] font-mono-tabular font-bold uppercase tracking-wider text-emerald-300">
               {payload.isBossWaveCleared
-                ? `Chefe da Onda ${payload.completedWave} Derrotado`
-                : `Onda ${payload.completedWave} Concluída`}
+                ? t('Chefe da Onda {wave} Derrotado', { wave: payload.completedWave })
+                : t('Onda {wave} Concluída', { wave: payload.completedWave })}
             </p>
             <h2
               id="arena-upgrade-title"
               className="font-display text-xl font-bold text-amber-300 leading-tight mt-0.5"
             >
-              Melhoria da Arena
+              {t('Melhoria da Arena')}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5 font-mono-tabular">
-              Antes da Onda {payload.nextWave} · HP: {hp}/{maxHp}
+              {t('Antes da Onda {wave} · HP: {hp}/{maxHp}', {
+                wave: payload.nextWave,
+                hp,
+                maxHp,
+              })}
             </p>
             <p className="text-[11px] text-emerald-300/90 mt-0.5">
-              Maximize os 4 atributos até Nv. {payload.choices[0]?.maxLevel ?? 5} para evoluir {displayName} e liberar novos níveis!
+              {t('Maximize os 4 atributos até Nv. {max} para evoluir {name} e liberar novos níveis!', {
+                max: payload.choices[0]?.maxLevel ?? 5,
+                name: displayName,
+              })}
             </p>
           </div>
         </div>
@@ -126,11 +135,11 @@ export function ArenaUpgradeModal({
                   </span>
                   {choice.isMaxed ? (
                     <span className="text-[10px] font-mono-tabular font-bold text-amber-300 shrink-0">
-                      MÁX
+                      {t('MÁX')}
                     </span>
                   ) : (
                     <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0 hidden sm:inline">
-                      Tecla {index + 1}
+                      {t('Tecla {num}', { num: index + 1 })}
                     </span>
                   )}
                 </div>

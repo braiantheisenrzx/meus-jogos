@@ -18,10 +18,13 @@ import {
   SCORE_PER_COIN,
   SKIN_UNLOCK_SCORE_THRESHOLD,
   STARTERS,
+  getDifficultyConfig,
   getSkinById,
 } from '../game/constants';
 import { STORY_TOTAL_CHAPTERS } from '../game/storyMode';
+import { useI18n } from '../game/i18n';
 import { GameMode, RunSummary } from '../game/types';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
 import type { ShopSection } from './ShopPanel';
@@ -53,6 +56,7 @@ export function PauseModal({
   onToggleSound,
   onOpenDisplaySettings,
 }: PauseModalProps) {
+  const { t, locale } = useI18n();
   const estimatedCoins = Math.floor(score / SCORE_PER_COIN);
 
   return (
@@ -65,10 +69,13 @@ export function PauseModal({
       <div className="w-full max-w-sm bg-[#111E21] border border-white/12 rounded-2xl p-5 shadow-2xl">
         <div className="flex items-baseline justify-between gap-2 pb-4 border-b border-white/10">
           <h2 id="pause-title" className="font-display text-xl font-bold text-slate-100">
-            Jogo Pausado
+            {t('Jogo Pausado')}
           </h2>
           <span className="text-xs font-mono-tabular text-slate-300">
-            {mode === 'story' ? `Cap. ${wave}/${STORY_TOTAL_CHAPTERS}` : `Onda ${wave}`} · {score.toLocaleString('pt-BR')} pts · {koCount} KO
+            {mode === 'story'
+              ? t('Cap. {curr}/{total}', { curr: wave, total: STORY_TOTAL_CHAPTERS })
+              : t('Onda {wave}', { wave })}{' '}
+            · {score.toLocaleString(locale)} pts · {koCount} KO
           </span>
         </div>
 
@@ -79,7 +86,7 @@ export function PauseModal({
             className="w-full min-h-[48px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#0B1416] font-semibold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-            <span>Continuar</span>
+            <span>{t('Continuar')}</span>
           </button>
 
           <button
@@ -89,10 +96,10 @@ export function PauseModal({
           >
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
-              <span>Encerrar Run e Pegar Pontos</span>
+              <span>{t('Encerrar Run e Pegar Pontos')}</span>
             </span>
             <span className="text-[11px] font-mono-tabular text-emerald-300 shrink-0">
-              {score.toLocaleString('pt-BR')} pts
+              {score.toLocaleString(locale)} pts
               {estimatedCoins > 0 ? ` (≈+${estimatedCoins})` : ''}
             </span>
           </button>
@@ -105,14 +112,16 @@ export function PauseModal({
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>
               {mode === 'story'
-                ? 'Reiniciar Modo História'
-                : mode === 'pvp'
-                  ? 'Voltar ao Lobby PvP'
-                  : mode === 'tower_defense'
-                    ? 'Reiniciar Defesa'
-                    : mode === 'arena'
-                      ? 'Reiniciar Arena'
-                      : 'Reiniciar Expedição'}
+                ? t('Reiniciar Modo História')
+                : mode === 'skill_tree'
+                  ? t('Reiniciar Árvore')
+                  : mode === 'pvp'
+                    ? t('Voltar ao Lobby PvP')
+                    : mode === 'tower_defense'
+                      ? t('Reiniciar Defesa')
+                      : mode === 'arena'
+                        ? t('Reiniciar Arena')
+                        : t('Reiniciar Expedição')}
             </span>
           </button>
 
@@ -122,7 +131,7 @@ export function PauseModal({
             className="w-full min-h-[44px] px-4 rounded-xl bg-[#142327] hover:bg-[#1B2F34] text-amber-200 font-medium text-sm flex items-center justify-center gap-2 border border-amber-400/25 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
           >
             <SlidersHorizontal className="w-4 h-4 text-amber-300" aria-hidden="true" />
-            <span>Tela, Rotação e Interface</span>
+            <span>{t('Tela, Rotação e Interface')}</span>
           </button>
 
           <button
@@ -135,7 +144,7 @@ export function PauseModal({
             ) : (
               <VolumeX className="w-4 h-4 text-slate-400" aria-hidden="true" />
             )}
-            <span>{soundEnabled ? 'Som: Ligado' : 'Som: Desligado'}</span>
+            <span>{soundEnabled ? t('Som: Ligado') : t('Som: Desligado')}</span>
           </button>
 
           <button
@@ -144,7 +153,7 @@ export function PauseModal({
             className="w-full min-h-[44px] px-4 rounded-xl text-slate-300 hover:text-white hover:bg-white/6 font-medium text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
-            <span>Voltar ao Início (Desistir)</span>
+            <span>{t('Voltar ao Início (Desistir)')}</span>
           </button>
         </div>
       </div>
@@ -179,6 +188,8 @@ export function GameOverModal({
   onSignInAndPublish,
   onBackToTitle,
 }: GameOverModalProps) {
+  const { t, locale } = useI18n();
+  const isOnline = useOnlineStatus();
   const starter = STARTERS.find((s) => s.id === summary.starterId) ?? STARTERS[0];
   const activeSkin = getSkinById(summary.skinId);
   const displayName = activeSkin ? activeSkin.name : starter.name;
@@ -197,52 +208,64 @@ export function GameOverModal({
 
   const isPvp = summary.mode === 'pvp';
   const isStory = summary.mode === 'story';
+  const isSkillTree = summary.mode === 'skill_tree';
   const titleText = isStory
     ? isVictory || summary.storyCompleted
-      ? 'História Concluída!'
+      ? t('História Concluída!')
       : isExtracted
-        ? 'Jornada Encerrada'
-        : 'Fim da Jornada'
+        ? t('Jornada Encerrada')
+        : t('Fim da Jornada')
     : isPvp
       ? isVictory
-        ? 'Vitória no PvP!'
+        ? t('Vitória no PvP!')
         : isExtracted
-          ? 'PvP Encerrado'
+          ? t('PvP Encerrado')
           : summary.pvpWinnerName === 'Empate'
-            ? 'Empate no PvP!'
-            : `Vencedor: ${summary.pvpWinnerName ?? 'Rival'}`
+            ? t('Empate no PvP!')
+            : t('Vencedor: {name}', { name: summary.pvpWinnerName ?? 'Rival' })
       : isVictory
         ? summary.mode === 'tower_defense'
-          ? 'Ovo Protegido! Rodada 150'
+          ? t('Ovo Protegido! Rodada 150')
           : summary.mode === 'arena'
-            ? 'Vitória na Arena! Rodada 150'
-            : 'Vitória! Rodada 150 Concluída'
+            ? t('Vitória na Arena! Rodada 150')
+            : isSkillTree
+              ? t('Vitória na Árvore! Rodada 250')
+              : t('Vitória! Rodada 250 Concluída')
         : isExtracted
-          ? 'Run Encerrada'
+          ? t('Run Encerrada')
           : summary.mode === 'tower_defense'
-            ? 'O Ovo Rachou!'
+            ? t('O Ovo Rachou!')
             : summary.mode === 'arena'
-              ? 'Fim da Arena'
-              : 'Fim da Expedição';
+              ? t('Fim da Arena')
+              : isSkillTree
+                ? t('Fim da Árvore')
+                : t('Fim da Expedição');
 
   const statusTag = isStory
     ? isVictory || summary.storyCompleted
-      ? `Campeão da Campanha · ${STORY_TOTAL_CHAPTERS}/${STORY_TOTAL_CHAPTERS} Mapas Completos`
-      : `Modo História · Cap. ${summary.storyChapterReached ?? summary.wave}/${STORY_TOTAL_CHAPTERS}${summary.storyMapName ? ` · ${summary.storyMapName}` : ''}`
+      ? t('Campeão da Campanha · {total}/{total} Mapas Completos', {
+          total: STORY_TOTAL_CHAPTERS,
+        })
+      : `${t('Modo História')} · ${t('Cap. {curr}/{total}', {
+          curr: summary.storyChapterReached ?? summary.wave,
+          total: STORY_TOTAL_CHAPTERS,
+        })}${summary.storyMapName ? ` · ${summary.storyMapName}` : ''}`
     : isPvp
       ? isVictory
-        ? `Campeão das ${summary.pvpTotalRounds ?? 3} Rodadas!`
-        : `PvP Arena Aberta · ${summary.pvpRoundWins ?? 0}/${summary.pvpTotalRounds ?? 3} rodadas`
+        ? t('Campeão das {total} Rodadas!', { total: summary.pvpTotalRounds ?? 3 })
+        : `${t('PvP')} · ${summary.pvpRoundWins ?? 0}/${summary.pvpTotalRounds ?? 3}`
       : isVictory
         ? hasRecord
-          ? 'Campeão Supremo · Novo Recorde'
-          : 'Campeão da Rodada 150'
+          ? t('Campeão Supremo · Novo Recorde')
+          : summary.mode === 'arena' || summary.mode === 'tower_defense'
+            ? t('Campeão da Rodada 150')
+            : t('Campeão da Rodada 250')
         : isExtracted
           ? hasRecord
-            ? 'Pontos Coletados · Novo Recorde'
-            : 'Pontos Coletados com Segurança'
+            ? t('Pontos Coletados · Novo Recorde')
+            : t('Pontos Coletados com Segurança')
           : hasRecord
-            ? 'Novo Recorde Pessoal'
+            ? t('Novo Recorde Pessoal')
             : null;
 
   return (
@@ -291,16 +314,37 @@ export function GameOverModal({
               <GbaTypePlate type={summary.pokemonType} compact />
               <span className="text-xs font-mono-tabular text-slate-400">
                 {isStory
-                  ? `Cap. ${summary.storyChapterReached ?? summary.wave}/${STORY_TOTAL_CHAPTERS}`
-                  : isPvp
-                    ? `PvP (${summary.pvpTotalRounds ?? 3} Rodadas)`
-                    : summary.mode === 'tower_defense'
-                      ? 'Defesa do Ovo'
-                      : summary.mode === 'arena'
-                        ? 'Arena'
-                        : `Nv.${summary.level}`}{' '}
+                  ? t('Cap. {curr}/{total}', {
+                      curr: summary.storyChapterReached ?? summary.wave,
+                      total: STORY_TOTAL_CHAPTERS,
+                    })
+                  : isSkillTree
+                    ? `${t('Árvore')} · ${t('Nv.{level}', { level: summary.level })}`
+                    : isPvp
+                      ? `${t('PvP')} (${summary.pvpTotalRounds ?? 3})`
+                      : summary.mode === 'tower_defense'
+                        ? t('Defesa do Ovo')
+                        : summary.mode === 'arena'
+                          ? t('Arena')
+                          : t('Nv.{level}', { level: summary.level })}{' '}
                 · {formatDuration(summary.durationSec)}
               </span>
+              {!isPvp && summary.difficulty && (() => {
+                const diffCfg = getDifficultyConfig(summary.difficulty);
+                return (
+                  <span
+                    className={`text-[11px] font-mono-tabular font-semibold ${
+                      summary.difficulty === 'hard'
+                        ? 'text-rose-300'
+                        : summary.difficulty === 'easy'
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    · {t(diffCfg.label)} ({(summary.scoreMultiplier ?? diffCfg.scoreMult).toFixed(1)}×)
+                  </span>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -322,16 +366,16 @@ export function GameOverModal({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
                   <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Recompensa Única do Modo História!</span>
+                  <span>{t('Recompensa Única do Modo História!')}</span>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                   <span className="font-display font-bold text-sm text-slate-50">
-                    {rewardStarter.name} Desbloqueado!
+                    {t('{name} Desbloqueado!', { name: rewardStarter.name })}
                   </span>
                   <GbaTypePlate type={rewardStarter.pokemonType} compact />
                 </div>
                 <p className="text-[11px] text-slate-200 leading-snug mt-0.5">
-                  Agora disponível permanentemente na sua coleção para jogar.
+                  {t('Agora disponível permanentemente na sua coleção para jogar.')}
                 </p>
               </div>
             </div>
@@ -344,7 +388,10 @@ export function GameOverModal({
             <div className="flex items-center gap-2 min-w-0">
               <GbaItemSprite item="star_piece" size={18} />
               <p className="text-xs text-fuchsia-100 leading-snug">
-                <strong className="text-amber-300">10.000 pts com {starter.name}!</strong> Skins de Evolução, Mega e Gigantamax desbloqueadas na Loja.
+                <strong className="text-amber-300">
+                  {t('10.000 pts com {name}!', { name: starter.name })}
+                </strong>{' '}
+                {t('Skins de Evolução, Mega e Gigantamax desbloqueadas na Loja.')}
               </p>
             </div>
             <button
@@ -352,16 +399,16 @@ export function GameOverModal({
               onClick={() => onOpenShop('skins')}
               className="min-h-[34px] px-2.5 rounded-lg bg-amber-400 text-[#0B1416] text-[11px] font-bold shrink-0 whitespace-nowrap"
             >
-              Ver Skins
+              {t('Ver Skins')}
             </button>
           </div>
         ) : accumulatedScore > 0 && accumulatedScore < SKIN_UNLOCK_SCORE_THRESHOLD ? (
           <div className="mt-3 px-3 py-2 rounded-xl bg-[#0D171A] border border-white/8">
             <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span>Progresso de Evoluções ({starter.name})</span>
+              <span>{t('Progresso de Evoluções ({name})', { name: starter.name })}</span>
               <span className="font-mono-tabular text-amber-300">
-                {accumulatedScore.toLocaleString('pt-BR')} /{' '}
-                {SKIN_UNLOCK_SCORE_THRESHOLD.toLocaleString('pt-BR')} pts
+                {accumulatedScore.toLocaleString(locale)} /{' '}
+                {SKIN_UNLOCK_SCORE_THRESHOLD.toLocaleString(locale)} pts
               </span>
             </div>
             <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
@@ -378,46 +425,55 @@ export function GameOverModal({
         {/* Clean Unboxed Tabular Summary Grid */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 py-4 border-b border-white/10">
           <div>
-            <span className="block text-xs text-slate-400">Pontuação Final</span>
+            <span className="block text-xs text-slate-400">{t('Pontuação Final')}</span>
             <span className="font-mono-tabular text-2xl font-bold text-amber-300">
-              {summary.score.toLocaleString('pt-BR')}
+              {summary.score.toLocaleString(locale)}
             </span>
             <span className="block text-[11px] font-mono-tabular text-emerald-300 mt-0.5">
-              ≈ +{convertibleCoins} moedas na Loja
+              {t('≈ +{coins} moedas na Loja', { coins: convertibleCoins })}
             </span>
           </div>
           <div>
             <span className="block text-xs text-slate-400">
-              {isStory ? 'Capítulo & KOs' : isPvp ? 'Rodadas Vencidas' : 'Onda & KOs'}
+              {isStory
+                ? t('Capítulo & KOs')
+                : isPvp
+                  ? t('Rodadas Vencidas')
+                  : t('Onda & KOs')}
             </span>
             <span className="font-mono-tabular text-2xl font-bold text-slate-100">
               {isStory
-                ? `Cap. ${summary.storyChapterReached ?? summary.wave}/${STORY_TOTAL_CHAPTERS}`
+                ? t('Cap. {curr}/{total}', {
+                    curr: summary.storyChapterReached ?? summary.wave,
+                    total: STORY_TOTAL_CHAPTERS,
+                  })
                 : isPvp
                   ? `${summary.pvpRoundWins ?? 0}/${summary.pvpTotalRounds ?? 3}`
-                  : `Onda ${summary.wave}`}
+                  : t('Onda {wave}', { wave: summary.wave })}
             </span>
             <span className="block text-[11px] font-mono-tabular text-slate-400 mt-0.5">
               {isStory && summary.storyMapName
                 ? `${summary.storyMapName} · ${summary.koCount} KO`
-                : `${summary.koCount} ${isPvp ? 'eliminações' : 'derrotados'}`}
+                : `${summary.koCount} ${isPvp ? t('eliminações') : t('derrotados')}`}
             </span>
           </div>
           <div>
-            <span className="block text-xs text-slate-400">Moedas Coletadas</span>
+            <span className="block text-xs text-slate-400">{t('Moedas Coletadas')}</span>
             <span className="inline-flex items-center gap-1.5 font-mono-tabular text-lg font-bold text-amber-200">
               <GbaItemSprite item="nugget" size={16} />
               <span>+{summary.coinsEarned}</span>
             </span>
             {(summary.achievementCoinsEarned ?? 0) > 0 && (
               <span className="block text-[11px] font-mono-tabular text-amber-300 mt-0.5">
-                +{summary.achievementCoinsEarned} bônus de conquistas
+                {t('+{coins} bônus de conquistas', {
+                  coins: summary.achievementCoinsEarned ?? 0,
+                })}
               </span>
             )}
           </div>
           <div>
             <span className="block text-xs text-slate-400">
-              {isPvp ? 'Vencedor da Partida' : 'Chefes Vencidos'}
+              {isPvp ? t('Vencedor da Partida') : t('Chefes Vencidos')}
             </span>
             <span className="font-mono-tabular text-lg font-bold text-slate-200 truncate block">
               {isPvp ? summary.pvpWinnerName ?? '—' : summary.bossesDefeated}
@@ -433,13 +489,15 @@ export function GameOverModal({
                 <Award className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
                   {summary.newlyUnlockedAchievements!.length === 1
-                    ? 'Conquista Desbloqueada!'
-                    : `${summary.newlyUnlockedAchievements!.length} Conquistas Desbloqueadas!`}
+                    ? t('Conquista Desbloqueada!')
+                    : t('{count} Conquistas Desbloqueadas!', {
+                        count: summary.newlyUnlockedAchievements!.length,
+                      })}
                 </span>
               </span>
               <span className="text-[11px] font-mono-tabular text-slate-400">
                 {summary.totalUnlockedAchievements ?? summary.newlyUnlockedAchievements!.length}/
-                {ACHIEVEMENTS.length} conquistas
+                {ACHIEVEMENTS.length} {t('conquistas')}
               </span>
             </div>
             <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
@@ -468,10 +526,14 @@ export function GameOverModal({
           </div>
         )}
 
-        {/* Ranking Sync Callout (PvE modes + PvP Victories; hidden in Story Mode) */}
-        {!isStory && (!isPvp || isVictory) && (
+        {/* Ranking Sync Callout (PvE modes + PvP Victories; hidden in Story & Skill Tree Mode) */}
+        {!isStory && !isSkillTree && (!isPvp || isVictory) && (
         <div className="py-3 border-b border-white/10 flex items-center justify-between gap-2.5">
-          {summary.submittedToRanking ? (
+          {!isOnline ? (
+            <p className="text-xs text-amber-200/90 leading-snug">
+              {t('Modo Offline — o ranking online sincroniza quando você reconectar.')}
+            </p>
+          ) : summary.submittedToRanking ? (
             <>
               <div className="flex items-center gap-2 text-xs text-emerald-300 min-w-0">
                 <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -490,7 +552,7 @@ export function GameOverModal({
                 onClick={onOpenRanking}
                 className="min-h-[38px] px-3 rounded-lg bg-[#182B2F] hover:bg-[#1F373C] text-amber-300 text-xs font-semibold shrink-0 whitespace-nowrap border border-white/10"
               >
-                Ver Ranking
+                {t('Ver Ranking')}
               </button>
             </>
           ) : !user ? (
@@ -511,7 +573,7 @@ export function GameOverModal({
                 className="min-h-[40px] px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-semibold shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{publishingRanking ? 'Enviando...' : 'Publicar'}</span>
+                <span>{publishingRanking ? t('Enviando...') : t('Publicar')}</span>
               </button>
             </>
           ) : (
@@ -535,7 +597,7 @@ export function GameOverModal({
             className="w-full min-h-[48px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#0B1416] font-display font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white"
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>{isPvp ? 'Abrir Salas PvP' : 'Jogar novamente'}</span>
+            <span>{isPvp ? t('Abrir Salas PvP') : t('Jogar novamente')}</span>
           </button>
 
           <div className="grid grid-cols-3 gap-2">
@@ -545,7 +607,7 @@ export function GameOverModal({
               className="min-h-[44px] px-2.5 rounded-xl bg-[#182B2F] hover:bg-[#1F373C] text-slate-100 font-medium text-xs flex items-center justify-center gap-1.5 border border-white/10 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               <Store className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-              <span>Loja</span>
+              <span>{t('Loja')}</span>
             </button>
             <button
               type="button"
@@ -553,7 +615,7 @@ export function GameOverModal({
               className="min-h-[44px] px-2.5 rounded-xl bg-[#182B2F] hover:bg-[#1F373C] text-slate-100 font-medium text-xs flex items-center justify-center gap-1.5 border border-white/10 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-              <span>Ranking</span>
+              <span>{t('Ranking')}</span>
             </button>
             <button
               type="button"
@@ -561,7 +623,7 @@ export function GameOverModal({
               className="min-h-[44px] px-2.5 rounded-xl bg-[#142327] hover:bg-[#1B2F34] text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 border border-white/10 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               <Home className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Início</span>
+              <span>{t('Início')}</span>
             </button>
           </div>
         </div>

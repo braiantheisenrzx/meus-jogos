@@ -1,4 +1,6 @@
-import { Heart, Pause, Shield, SlidersHorizontal, Sparkles, Volume2, VolumeX, Wind } from 'lucide-react';
+import { GitBranch, Heart, Pause, Shield, SlidersHorizontal, Sparkles, Volume2, VolumeX, Wind } from 'lucide-react';
+import { ControlsLayout, DEFAULT_CONTROLS_LAYOUT } from '../game/displaySettings';
+import { useI18n } from '../game/i18n';
 import { HudSnapshot, StarterDefinition } from '../game/types';
 import { GbaItemSprite, GbaStatusPlate, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
@@ -13,6 +15,8 @@ interface GameHudProps {
   isShiny: boolean;
   soundEnabled: boolean;
   hudOpacity: number;
+  controlsLayout?: ControlsLayout;
+  colorblindMode?: boolean;
   waveBanner: {
     wave: number;
     zoneName: string;
@@ -21,6 +25,7 @@ interface GameHudProps {
   } | null;
   onToggleSound: () => void;
   onOpenDisplaySettings: () => void;
+  onOpenSkillTree?: () => void;
   onPause: () => void;
   onDash: () => void;
   onSuper: () => void;
@@ -43,22 +48,45 @@ export function GameHud({
   isShiny,
   soundEnabled,
   hudOpacity,
+  controlsLayout = DEFAULT_CONTROLS_LAYOUT,
+  colorblindMode = false,
   waveBanner,
   onToggleSound,
   onOpenDisplaySettings,
+  onOpenSkillTree,
   onPause,
   onDash,
   onSuper,
 }: GameHudProps) {
+  const { t, locale } = useI18n();
   const isPvp = hud.mode === 'pvp';
   const isStory = hud.mode === 'story';
+  const isSkillTree = hud.mode === 'skill_tree';
+  const skillTreePoints = hud.skillTreePoints ?? 0;
+
+  const menuCfg = controlsLayout.menuButtons;
+  const superCfg = controlsLayout.superButton;
+  const dashCfg = controlsLayout.dashButton;
+  const hasCustomMenuPos = menuCfg.x !== null && menuCfg.y !== null;
+  const hasCustomSuperPos = superCfg.x !== null && superCfg.y !== null;
+  const hasCustomDashPos = dashCfg.x !== null && dashCfg.y !== null;
   const topBarPercent =
     isPvp || hud.mode === 'arena' || isStory
       ? Math.min(100, Math.max(0, hud.waveProgress * 100))
       : Math.min(100, Math.max(0, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
   const hpPercent = Math.min(100, Math.max(0, (hud.hp / Math.max(1, hud.maxHp)) * 100));
-  const hpColor =
-    hpPercent > 45 ? 'bg-emerald-500' : hpPercent > 22 ? 'bg-amber-400' : 'bg-rose-500';
+  const isCriticalHp = hpPercent <= 22;
+  const hpColor = colorblindMode
+    ? hpPercent > 45
+      ? 'bg-sky-400'
+      : hpPercent > 22
+        ? 'bg-yellow-300'
+        : 'bg-orange-500'
+    : hpPercent > 45
+      ? 'bg-emerald-500'
+      : hpPercent > 22
+        ? 'bg-amber-400'
+        : 'bg-rose-500';
 
   const dashCircumference = 2 * Math.PI * 25;
   const dashStrokeOffset = dashCircumference * (1 - hud.dashCooldownRatio);
@@ -92,11 +120,17 @@ export function GameHud({
             className={`h-full transition-all duration-150 ${
               isStory
                 ? 'bg-violet-400'
-                : isPvp
-                  ? 'bg-rose-400'
-                  : hud.mode === 'arena'
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
+                : isSkillTree
+                  ? 'bg-sky-400'
+                  : isPvp
+                    ? colorblindMode
+                      ? 'bg-orange-400'
+                      : 'bg-rose-400'
+                    : hud.mode === 'arena'
+                      ? colorblindMode
+                        ? 'bg-sky-400'
+                        : 'bg-emerald-400'
+                      : 'bg-amber-400'
             }`}
             style={{ width: `${topBarPercent}%` }}
           />
@@ -119,14 +153,28 @@ export function GameHud({
             />
             <div className="flex flex-col min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-mono-tabular leading-none">
-                <Heart className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                <Heart
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    colorblindMode
+                      ? isCriticalHp
+                        ? 'text-orange-400'
+                        : 'text-sky-400'
+                      : 'text-emerald-400'
+                  }`}
+                  aria-hidden="true"
+                />
                 <span className="text-slate-100 font-semibold">
                   {hud.hp}/{hud.maxHp}
                 </span>
+                {colorblindMode && isCriticalHp && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-yellow-300 whitespace-nowrap">
+                    {t('CRÍTICO')}
+                  </span>
+                )}
                 {typeof hud.armorHp === 'number' && hud.armorHp > 0 && (
                   <span
                     className="inline-flex items-center gap-0.5 text-slate-200 font-bold whitespace-nowrap"
-                    title="Armadura Encouraçada (absorve dano antes da vida)"
+                    title="Armor"
                   >
                     <Shield className="w-3 h-3 text-slate-300 shrink-0" aria-hidden="true" />
                     +{hud.armorHp}
@@ -137,27 +185,35 @@ export function GameHud({
                   className={`font-semibold whitespace-nowrap ${
                     isStory
                       ? 'text-violet-300'
-                      : isPvp
-                        ? 'text-rose-300'
-                        : hud.mode === 'arena'
-                          ? 'text-emerald-300'
-                          : 'text-amber-300'
+                      : isSkillTree
+                        ? 'text-sky-300'
+                        : isPvp
+                          ? colorblindMode
+                            ? 'text-orange-300'
+                            : 'text-rose-300'
+                          : hud.mode === 'arena'
+                            ? colorblindMode
+                              ? 'text-sky-300'
+                              : 'text-emerald-300'
+                            : 'text-amber-300'
                   }`}
                 >
                   {isStory
-                    ? `Nv.${hud.level}`
-                    : isPvp
-                      ? `PvP ${hud.coopRoomCode ?? ''}`
-                      : hud.mode === 'arena'
-                        ? hud.coopRoomCode
-                          ? `Co-op ${hud.coopPlayerCount ?? 2}J · ${hud.coopRoomCode}`
-                          : hud.arenaEvolutionStage && hud.arenaEvolutionStage > 0
-                            ? `Arena · Evo ${hud.arenaEvolutionStage}`
-                            : 'Arena'
-                        : `Nv.${hud.level}`}
+                    ? t('Nv.{level}', { level: hud.level })
+                    : isSkillTree
+                      ? `${t('Árvore')} · ${t('Nv.{level}', { level: hud.level })}`
+                      : isPvp
+                        ? `${t('PvP')} ${hud.coopRoomCode ?? ''}`
+                        : hud.mode === 'arena'
+                          ? hud.coopRoomCode
+                            ? `Co-op ${hud.coopPlayerCount ?? 2} · ${hud.coopRoomCode}`
+                            : hud.arenaEvolutionStage && hud.arenaEvolutionStage > 0
+                              ? `${t('Arena')} · Evo ${hud.arenaEvolutionStage}`
+                              : t('Arena')
+                          : t('Nv.{level}', { level: hud.level })}
                 </span>
                 {hud.playerStatuses.map((st) => (
-                  <GbaStatusPlate key={st} status={st} />
+                  <GbaStatusPlate key={st} status={st} colorblindMode={colorblindMode} />
                 ))}
               </div>
               <div className="mt-1 w-24 sm:w-28 h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -213,25 +269,39 @@ export function GameHud({
             {isStory && hud.story ? (
               <>
                 <span className="font-semibold text-violet-300">
-                  Cap. {hud.story.chapterNumber}/{hud.story.totalChapters}
+                  {t('Cap. {curr}/{total}', {
+                    curr: hud.story.chapterNumber,
+                    total: hud.story.totalChapters,
+                  })}
                 </span>
                 <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
                 <span className="hidden sm:inline font-sans font-semibold text-slate-100">
                   {hud.story.mapName}
                 </span>
                 <span className="text-slate-500" aria-hidden="true">·</span>
-                <span className="font-semibold text-emerald-300">
-                  {hud.score.toLocaleString('pt-BR')} pts
+                <span
+                  className={`font-semibold ${
+                    colorblindMode ? 'text-sky-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.score.toLocaleString(locale)} pts
                 </span>
               </>
             ) : isPvp ? (
               <>
-                <span className="font-semibold text-rose-300">
-                  Rodada {hud.pvpRound ?? 1}/{hud.pvpMaxRounds ?? 3}
+                <span
+                  className={`font-semibold ${
+                    colorblindMode ? 'text-orange-300' : 'text-rose-300'
+                  }`}
+                >
+                  {t('Rodada {round}/{max}', {
+                    round: hud.pvpRound ?? 1,
+                    max: hud.pvpMaxRounds ?? 3,
+                  })}
                 </span>
                 <span className="text-slate-500" aria-hidden="true">·</span>
                 <span className="font-semibold text-amber-300">
-                  {Math.floor(hud.pvpAmmo ?? 0)}/{hud.pvpMaxAmmo ?? 3} mun.
+                  {Math.floor(hud.pvpAmmo ?? 0)}/{hud.pvpMaxAmmo ?? 3} {t('mun.')}
                 </span>
                 <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
                 <span className="hidden sm:inline text-slate-300">{formatTime(hud.elapsedSec)}</span>
@@ -239,14 +309,18 @@ export function GameHud({
             ) : (
               <>
                 <span className="font-semibold text-amber-300">
-                  Onda {hud.wave}
+                  {t('Onda {wave}', { wave: hud.wave })}
                   {hud.mode === 'arena' && typeof hud.arenaEnemiesRemaining === 'number'
                     ? ` (${hud.arenaEnemiesRemaining})`
                     : ''}
                 </span>
                 <span className="text-slate-500" aria-hidden="true">·</span>
-                <span className="font-semibold text-emerald-300">
-                  {hud.score.toLocaleString('pt-BR')} pts
+                <span
+                  className={`font-semibold ${
+                    colorblindMode ? 'text-sky-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.score.toLocaleString(locale)} pts
                 </span>
                 <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
                 <span className="hidden sm:inline text-slate-300">{formatTime(hud.elapsedSec)}</span>
@@ -254,38 +328,68 @@ export function GameHud({
             )}
           </div>
 
-          {/* Right: Display Settings, Audio & Pause 44x44 touch controls */}
-          <div className="pointer-events-auto flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenDisplaySettings}
-              aria-label="Configurar tela, rotação e transparência"
-              title="Tela, Rotação e Interface"
-              className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-amber-300 active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+          {/* Right: Skill Tree (in Skill Tree mode), Display Settings, Audio & Pause touch controls */}
+          {!hasCustomMenuPos ? (
+            <div
+              className="pointer-events-auto flex items-center gap-1 shrink-0 origin-right"
+              style={
+                Math.abs(menuCfg.scale - 1) > 0.005
+                  ? { transform: `scale(${menuCfg.scale})` }
+                  : undefined
+              }
             >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleSound}
-              aria-label={soundEnabled ? 'Silenciar som' : 'Ativar som'}
-              className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
-            >
-              {soundEnabled ? (
-                <Volume2 className="w-4 h-4" />
-              ) : (
-                <VolumeX className="w-4 h-4 text-slate-500" />
+              {isSkillTree && onOpenSkillTree && (
+                <button
+                  type="button"
+                  onClick={onOpenSkillTree}
+                  aria-label={`Abrir Árvore de Habilidades (${skillTreePoints} pontos disponíveis)`}
+                  title="Abrir Árvore de Habilidades (Tecla T)"
+                  className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-300 ${
+                    skillTreePoints > 0
+                      ? 'bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/70 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.28)]'
+                      : 'bg-[#13222B] hover:bg-[#192F3B] border-sky-400/35 text-sky-200'
+                  }`}
+                >
+                  <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('Árvore')}</span>
+                  <span className="font-mono-tabular font-bold">
+                    {skillTreePoints} PH
+                  </span>
+                </button>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={onPause}
-              aria-label="Pausar jogo"
-              className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-200 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
-            >
-              <Pause className="w-4 h-4" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={onOpenDisplaySettings}
+                aria-label={t('Tela, Rotação e Interface')}
+                title={t('Tela, Rotação e Interface')}
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-amber-300 active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-label={soundEnabled ? t('Som: Ligado') : t('Som: Desligado')}
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-500" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onPause}
+                aria-label={t('Jogo Pausado')}
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-200 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="w-4 shrink-0" aria-hidden="true" />
+          )}
         </div>
 
         {/* Story Mode Live Objective Strip */}
@@ -308,6 +412,37 @@ export function GameHud({
                   {hud.story.killsCurrent}/{hud.story.killsTarget}
                 </span>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Story Mode Active Environmental Type Interaction Badge */}
+        {isStory && hud.storyTerrainBadge && (
+          <div className="mx-auto mt-1.5 flex justify-center px-3">
+            <div
+              className={`px-3 py-1 rounded-lg backdrop-blur-md border shadow-md flex items-center gap-1.5 text-[11px] font-semibold ${
+                hud.storyTerrainBadge.tone === 'danger'
+                  ? 'bg-rose-950/90 border-rose-400/65 text-rose-100'
+                  : hud.storyTerrainBadge.tone === 'boost'
+                    ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-100'
+                    : hud.storyTerrainBadge.tone === 'immune'
+                      ? 'bg-sky-950/90 border-sky-400/55 text-sky-100'
+                      : 'bg-slate-900/90 border-slate-400/45 text-slate-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  hud.storyTerrainBadge.tone === 'danger'
+                    ? 'bg-rose-400 animate-pulse'
+                    : hud.storyTerrainBadge.tone === 'boost'
+                      ? 'bg-emerald-400'
+                      : hud.storyTerrainBadge.tone === 'immune'
+                        ? 'bg-sky-400'
+                        : 'bg-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{hud.storyTerrainBadge.text}</span>
             </div>
           </div>
         )}
@@ -350,10 +485,16 @@ export function GameHud({
                   key={fighter.id}
                   className={`px-2.5 py-1 rounded-lg backdrop-blur-md border flex items-center gap-2 ${
                     !fighter.alive
-                      ? 'bg-[#190D12]/80 border-rose-500/35 opacity-65'
+                      ? colorblindMode
+                        ? 'bg-[#21150C]/80 border-orange-500/40 opacity-65'
+                        : 'bg-[#190D12]/80 border-rose-500/35 opacity-65'
                       : fighter.isLocal
-                        ? 'bg-[#0F2426]/88 border-amber-400/55'
-                        : 'bg-[#1F1016]/88 border-rose-400/45'
+                        ? colorblindMode
+                          ? 'bg-[#0C1F2B]/88 border-sky-400/65'
+                          : 'bg-[#0F2426]/88 border-amber-400/55'
+                        : colorblindMode
+                          ? 'bg-[#24140B]/88 border-orange-400/55'
+                          : 'bg-[#1F1016]/88 border-rose-400/45'
                   }`}
                 >
                   <PokemonPortrait
@@ -370,7 +511,7 @@ export function GameHud({
                     <div className="flex items-center justify-between gap-2 text-[10px] leading-none">
                       <span className="font-semibold text-slate-100 truncate max-w-[74px]">
                         {fighter.name}
-                        {fighter.isLocal ? ' (Você)' : ''}
+                        {fighter.isLocal ? ` ${t('(Você)')}` : ''}
                       </span>
                       <span className="font-mono-tabular font-bold text-amber-300">
                         {fighter.roundWins}/{hud.pvpMaxRounds ?? 3}V
@@ -382,8 +523,12 @@ export function GameHud({
                           !fighter.alive
                             ? 'bg-slate-500'
                             : fighter.isLocal
-                              ? 'bg-emerald-400'
-                              : 'bg-rose-400'
+                              ? colorblindMode
+                                ? 'bg-sky-400'
+                                : 'bg-emerald-400'
+                              : colorblindMode
+                                ? 'bg-orange-500'
+                                : 'bg-rose-400'
                         }`}
                         style={{ width: `${fighter.alive ? fPct : 0}%` }}
                       />
@@ -408,9 +553,19 @@ export function GameHud({
 
         {isPvp && hud.pvpEliminated && !hud.pvpIntermissionText && (
           <div className="mx-auto mt-2 flex justify-center px-4">
-            <div className="bg-rose-950/92 backdrop-blur-md border border-rose-400/60 rounded-xl px-4 py-1.5 text-center shadow-lg">
-              <p className="text-xs font-semibold text-rose-200">
-                Você foi eliminado nesta rodada · Aguardando a próxima rodada...
+            <div
+              className={`backdrop-blur-md border rounded-xl px-4 py-1.5 text-center shadow-lg ${
+                colorblindMode
+                  ? 'bg-orange-950/92 border-orange-400/70'
+                  : 'bg-rose-950/92 border-rose-400/60'
+              }`}
+            >
+              <p
+                className={`text-xs font-semibold ${
+                  colorblindMode ? 'text-orange-100' : 'text-rose-200'
+                }`}
+              >
+                {t('Você foi eliminado nesta rodada · Aguardando a próxima rodada...')}
               </p>
             </div>
           </div>
@@ -426,7 +581,9 @@ export function GameHud({
                   key={ally.id}
                   className={`px-2 py-1 rounded-lg backdrop-blur-md border flex items-center gap-2 ${
                     ally.downed
-                      ? 'bg-rose-950/85 border-rose-400/60'
+                      ? colorblindMode
+                        ? 'bg-orange-950/88 border-orange-400/70'
+                        : 'bg-rose-950/85 border-rose-400/60'
                       : 'bg-[#0D1719]/85 border-sky-400/35'
                   }`}
                 >
@@ -447,20 +604,28 @@ export function GameHud({
                       </span>
                       <span
                         className={`font-mono-tabular font-bold ${
-                          ally.downed ? 'text-rose-300' : 'text-emerald-300'
+                          ally.downed
+                            ? colorblindMode
+                              ? 'text-orange-300'
+                              : 'text-rose-300'
+                            : colorblindMode
+                              ? 'text-sky-300'
+                              : 'text-emerald-300'
                         }`}
                       >
-                        {ally.downed ? 'CAÍDO' : `${ally.hp}`}
+                        {ally.downed ? t('CAÍDO') : `${ally.hp}`}
                       </span>
                     </div>
                     <div className="mt-1 w-full h-1 rounded-full bg-white/10 overflow-hidden">
                       <div
                         className={`h-full transition-all duration-150 ${
                           ally.downed
-                            ? 'bg-rose-400'
+                            ? colorblindMode
+                              ? 'bg-orange-400'
+                              : 'bg-rose-400'
                             : allyPct > 45
                               ? 'bg-sky-400'
-                              : 'bg-amber-400'
+                              : 'bg-yellow-300'
                         }`}
                         style={{
                           width: `${ally.downed ? Math.round(ally.reviveProgress * 100) : allyPct}%`,
@@ -477,9 +642,19 @@ export function GameHud({
         {/* Co-op Downed / Waiting Upgrade Callouts */}
         {hud.coopIsDowned && (
           <div className="mx-auto mt-2 flex justify-center px-4">
-            <div className="bg-rose-950/92 backdrop-blur-md border border-rose-400/60 rounded-xl px-4 py-1.5 text-center shadow-lg">
-              <p className="text-xs font-semibold text-rose-200">
-                Você caiu! Um aliado pode se aproximar para reviver você (ou aguarde o fim da onda).
+            <div
+              className={`backdrop-blur-md border rounded-xl px-4 py-1.5 text-center shadow-lg ${
+                colorblindMode
+                  ? 'bg-orange-950/92 border-orange-400/70'
+                  : 'bg-rose-950/92 border-rose-400/60'
+              }`}
+            >
+              <p
+                className={`text-xs font-semibold ${
+                  colorblindMode ? 'text-orange-100' : 'text-rose-200'
+                }`}
+              >
+                {t('Você caiu! Um aliado pode se aproximar para reviver você (ou aguarde o fim da onda).')}
               </p>
             </div>
           </div>
@@ -487,10 +662,23 @@ export function GameHud({
 
         {typeof hud.coopWaitingUpgradeCount === 'number' && hud.coopWaitingUpgradeCount > 0 && (
           <div className="mx-auto mt-2 flex justify-center px-4">
-            <div className="bg-[#0D1719]/92 backdrop-blur-md border border-emerald-400/45 rounded-xl px-4 py-1.5 text-center shadow-lg">
-              <p className="text-xs font-semibold text-emerald-200">
-                Aguardando {hud.coopWaitingUpgradeCount}{' '}
-                {hud.coopWaitingUpgradeCount === 1 ? 'aliado escolher' : 'aliados escolherem'} melhoria...
+            <div
+              className={`bg-[#0D1719]/92 backdrop-blur-md border rounded-xl px-4 py-1.5 text-center shadow-lg ${
+                colorblindMode ? 'border-sky-400/55' : 'border-emerald-400/45'
+              }`}
+            >
+              <p
+                className={`text-xs font-semibold ${
+                  colorblindMode ? 'text-sky-200' : 'text-emerald-200'
+                }`}
+              >
+                {hud.coopWaitingUpgradeCount === 1
+                  ? t('Aguardando {count} aliado escolher melhoria...', {
+                      count: hud.coopWaitingUpgradeCount,
+                    })
+                  : t('Aguardando {count} aliados escolherem melhoria...', {
+                      count: hud.coopWaitingUpgradeCount,
+                    })}
               </p>
             </div>
           </div>
@@ -541,11 +729,11 @@ export function GameHud({
                     {isMega && (
                       <div className="flex items-center justify-between gap-2 mb-0.5">
                         <span className="text-[10px] font-mono-tabular font-bold uppercase tracking-widest text-amber-300">
-                          ★ MEGA CHEFE · TEMPESTADE DELTA
+                          {t('★ MEGA CHEFE · TEMPESTADE DELTA')}
                         </span>
                         {isEnraged && (
                           <span className="text-[10px] font-mono-tabular font-bold uppercase tracking-wider text-emerald-300">
-                            FÚRIA
+                            {t('FÚRIA')}
                           </span>
                         )}
                       </div>
@@ -567,11 +755,15 @@ export function GameHud({
                           <GbaTypePlate type={boss.pokemonType} compact />
                         </span>
                         {boss.statuses.slice(0, isCompactBossBar && !isMega ? 1 : 3).map((st) => (
-                          <GbaStatusPlate key={st} status={st} />
+                          <GbaStatusPlate
+                            key={st}
+                            status={st}
+                            colorblindMode={colorblindMode}
+                          />
                         ))}
                       </div>
                       <span className="font-mono-tabular text-slate-200 shrink-0 text-[10px] sm:text-xs">
-                        {boss.hp.toLocaleString('pt-BR')}/{boss.maxHp.toLocaleString('pt-BR')}
+                        {boss.hp.toLocaleString(locale)}/{boss.maxHp.toLocaleString(locale)}
                       </span>
                     </div>
                     <div
@@ -584,8 +776,12 @@ export function GameHud({
                         style={{
                           width: `${bossPct}%`,
                           background: isMega
-                            ? 'linear-gradient(90deg, #10B981 0%, #FACC15 65%, #FB923C 100%)'
-                            : boss.accentColor,
+                            ? colorblindMode
+                              ? 'linear-gradient(90deg, #38BDF8 0%, #FACC15 62%, #F97316 100%)'
+                              : 'linear-gradient(90deg, #10B981 0%, #FACC15 65%, #FB923C 100%)'
+                            : colorblindMode
+                              ? 'linear-gradient(90deg, #F97316 0%, #FACC15 100%)'
+                              : boss.accentColor,
                         }}
                       />
                     </div>
@@ -602,13 +798,13 @@ export function GameHud({
             {waveBanner.isMegaBoss ? (
               <div className="bg-gradient-to-r from-[#0C1814]/95 via-[#182214]/95 to-[#1E190B]/95 backdrop-blur-md border border-amber-300/70 rounded-xl px-5 py-2.5 text-center shadow-[0_0_28px_rgba(250,204,21,0.3)]">
                 <p className="font-mono-tabular text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-                  ★ ALERTA DE MEGA CHEFE · ONDA {waveBanner.wave} ★
+                  {t('★ ALERTA DE MEGA CHEFE · ONDA {wave} ★', { wave: waveBanner.wave })}
                 </p>
                 <p className="font-display text-base sm:text-lg font-bold text-amber-300 mt-0.5">
                   {waveBanner.bossName}
                 </p>
                 <p className="text-[11px] text-slate-200 mt-0.5">
-                  Todos os inimigos recuaram diante da Tempestade Delta!
+                  {t('Todos os inimigos recuaram diante da Tempestade Delta!')}
                 </p>
               </div>
             ) : (
@@ -616,13 +812,28 @@ export function GameHud({
                 <p className="font-display text-sm sm:text-base font-bold text-amber-300">
                   {isStory
                     ? waveBanner.bossName
-                      ? `Capítulo ${waveBanner.wave} · Guardião: ${waveBanner.bossName}`
-                      : `Capítulo ${waveBanner.wave} · ${waveBanner.zoneName}`
+                      ? t('Capítulo {wave} · Guardião: {boss}', {
+                          wave: waveBanner.wave,
+                          boss: waveBanner.bossName,
+                        })
+                      : t('Capítulo {wave} · {zone}', {
+                          wave: waveBanner.wave,
+                          zone: waveBanner.zoneName,
+                        })
                     : waveBanner.bossName
-                      ? `Onda ${waveBanner.wave} · ${
-                          waveBanner.bossName.includes('&') ? 'Chefes' : 'Chefe'
-                        }: ${waveBanner.bossName}`
-                      : `Onda ${waveBanner.wave} · ${waveBanner.zoneName}`}
+                      ? waveBanner.bossName.includes('&')
+                        ? t('Onda {wave} · Chefes: {boss}', {
+                            wave: waveBanner.wave,
+                            boss: waveBanner.bossName,
+                          })
+                        : t('Onda {wave} · Chefe: {boss}', {
+                            wave: waveBanner.wave,
+                            boss: waveBanner.bossName,
+                          })
+                      : t('Onda {wave} · {zone}', {
+                          wave: waveBanner.wave,
+                          zone: waveBanner.zoneName,
+                        })}
                 </p>
               </div>
             )}
@@ -630,126 +841,257 @@ export function GameHud({
         )}
       </div>
 
-      {/* Brawl Stars-Style Super & Dash Buttons: tucked above Right Attack Joystick on mobile/touch, bottom-right on desktop */}
-      <div
-        className="pointer-events-none absolute bottom-[162px] right-4 lg:bottom-6 lg:right-6 [@media(pointer:coarse)]:bottom-[162px] [@media(pointer:coarse)]:right-4 z-20 pb-safe flex flex-row items-end gap-2.5 transition-opacity duration-150"
-        style={{ opacity: hudOpacity }}
-      >
-        {/* Super Attack Circular Button */}
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            onSuper();
+      {/* Floating Relocated Menu / Utility Buttons Cluster (when user customized its position) */}
+      {hasCustomMenuPos && (
+        <div
+          className="pointer-events-auto absolute z-20 px-1.5 py-1 rounded-xl bg-[#0D1719]/90 backdrop-blur-md border border-white/14 shadow-lg flex items-center gap-1 transition-opacity duration-150"
+          style={{
+            left: `${(menuCfg.x ?? 0.88) * 100}%`,
+            top: `${(menuCfg.y ?? 0.08) * 100}%`,
+            transform: `translate(-50%, -50%) scale(${menuCfg.scale})`,
+            opacity: hudOpacity,
           }}
-          disabled={!hud.superReady}
-          title={`${starter.superMoveName}: ${starter.superMoveDesc}`}
-          aria-label={
-            hud.superReady
-              ? `Usar Super Ataque: ${starter.superMoveName}`
-              : `Super Ataque carregando (${hud.superCharge}%)`
-          }
-          className={`pointer-events-auto touch-none relative w-[68px] h-[68px] rounded-full flex flex-col items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-            hud.superReady
-              ? 'bg-[#16272B]/95 text-amber-200 shadow-lg'
-              : isSuperChanneling
-                ? 'bg-[#192D32]/92 text-slate-100'
-                : 'bg-[#0E181B]/80 text-slate-400'
-          }`}
-          style={
-            hud.superReady
-              ? { boxShadow: `0 0 18px ${starter.typeColor}55` }
-              : undefined
-          }
         >
-          <svg
-            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-            viewBox="0 0 68 68"
-            aria-hidden="true"
+          {isSkillTree && onOpenSkillTree && (
+            <button
+              type="button"
+              onClick={onOpenSkillTree}
+              aria-label={`Abrir Árvore de Habilidades (${skillTreePoints} pontos disponíveis)`}
+              title="Abrir Árvore de Habilidades (Tecla T)"
+              className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-sky-300 ${
+                skillTreePoints > 0
+                  ? 'bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/70 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.28)]'
+                  : 'bg-[#13222B] hover:bg-[#192F3B] border-sky-400/35 text-sky-200'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="font-mono-tabular font-bold">{skillTreePoints} PH</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenDisplaySettings}
+            aria-label="Configurar tela, rotação e transparência"
+            title="Tela, Rotação e Interface"
+            className="min-h-[40px] min-w-[38px] flex items-center justify-center text-slate-300 hover:text-amber-300 active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
           >
-            <circle
-              cx="34"
-              cy="34"
-              r={superRadius}
-              fill="none"
-              stroke="rgba(255,255,255,0.14)"
-              strokeWidth="3.5"
-            />
-            <circle
-              cx="34"
-              cy="34"
-              r={superRadius}
-              fill="none"
-              stroke={
-                hud.superReady || isSuperChanneling
-                  ? starter.typeColor
-                  : '#94A3B8'
-              }
-              strokeWidth="3.5"
-              strokeDasharray={superCircumference}
-              strokeDashoffset={superStrokeOffset}
-              strokeLinecap="round"
-            />
-          </svg>
-          <Sparkles
-            className="w-5 h-5"
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-label={soundEnabled ? 'Silenciar som' : 'Ativar som'}
+            className="min-h-[40px] min-w-[38px] flex items-center justify-center text-slate-300 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-4 h-4" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-slate-500" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onPause}
+            aria-label="Pausar jogo"
+            className="min-h-[40px] min-w-[38px] flex items-center justify-center text-slate-200 hover:text-white active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-amber-400 rounded-lg"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Super & Dash Action Buttons (independently relocatable and resizable) */}
+      {(() => {
+        const superBtnNode = (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSuper();
+            }}
+            disabled={!hud.superReady}
+            title={`${starter.superMoveName}: ${starter.superMoveDesc}`}
+            aria-label={
+              hud.superReady
+                ? `Usar Super Ataque: ${starter.superMoveName}`
+                : `Super Ataque carregando (${hud.superCharge}%)`
+            }
+            className={`pointer-events-auto touch-none relative w-[68px] h-[68px] rounded-full flex flex-col items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              hud.superReady
+                ? 'bg-[#16272B]/95 text-amber-200 shadow-lg'
+                : isSuperChanneling
+                  ? 'bg-[#192D32]/92 text-slate-100'
+                  : 'bg-[#0E181B]/80 text-slate-400'
+            }`}
             style={
-              hud.superReady || isSuperChanneling
-                ? { color: starter.typeColor }
+              hud.superReady
+                ? { boxShadow: `0 0 18px ${starter.typeColor}55` }
                 : undefined
             }
-          />
-          <span className="text-[9.5px] font-bold tracking-tight leading-none mt-0.5 uppercase">
-            {isSuperChanneling ? 'ATIVO' : hud.superReady ? 'SUPER' : `${hud.superCharge}%`}
-          </span>
-        </button>
-
-        {/* Dash Circular Button */}
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            onDash();
-          }}
-          disabled={!hud.dashReady}
-          aria-label="Usar Dash"
-          className={`pointer-events-auto touch-none relative w-[60px] h-[60px] rounded-full flex flex-col items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-            hud.dashReady
-              ? 'bg-[#122226]/92 text-amber-300 shadow-lg shadow-black/45'
-              : 'bg-[#0E181B]/75 text-slate-500'
-          }`}
-        >
-          <svg
-            className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-            viewBox="0 0 60 60"
-            aria-hidden="true"
           >
-            <circle
-              cx="30"
-              cy="30"
-              r="25"
-              fill="none"
-              stroke="rgba(255,255,255,0.12)"
-              strokeWidth="3"
+            <svg
+              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+              viewBox="0 0 68 68"
+              aria-hidden="true"
+            >
+              <circle
+                cx="34"
+                cy="34"
+                r={superRadius}
+                fill="none"
+                stroke="rgba(255,255,255,0.14)"
+                strokeWidth="3.5"
+              />
+              <circle
+                cx="34"
+                cy="34"
+                r={superRadius}
+                fill="none"
+                stroke={
+                  hud.superReady || isSuperChanneling
+                    ? starter.typeColor
+                    : '#94A3B8'
+                }
+                strokeWidth="3.5"
+                strokeDasharray={superCircumference}
+                strokeDashoffset={superStrokeOffset}
+                strokeLinecap="round"
+              />
+            </svg>
+            <Sparkles
+              className="w-5 h-5"
+              style={
+                hud.superReady || isSuperChanneling
+                  ? { color: starter.typeColor }
+                  : undefined
+              }
             />
-            <circle
-              cx="30"
-              cy="30"
-              r="25"
-              fill="none"
-              stroke={hud.dashReady ? '#F59E0B' : '#64748B'}
-              strokeWidth="3"
-              strokeDasharray={dashCircumference}
-              strokeDashoffset={dashStrokeOffset}
-              strokeLinecap="round"
-            />
-          </svg>
-          <Wind className="w-5 h-5" />
-          <span className="text-[10px] font-semibold tracking-tight leading-none mt-0.5">
-            Dash
-          </span>
-        </button>
-      </div>
+            <span className="text-[9.5px] font-bold tracking-tight leading-none mt-0.5 uppercase">
+              {isSuperChanneling
+                ? t('ATIVO')
+                : hud.superReady
+                  ? t('SUPER')
+                  : `${hud.superCharge}%`}
+            </span>
+          </button>
+        );
+
+        const dashBtnNode = (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onDash();
+            }}
+            disabled={!hud.dashReady}
+            aria-label={t('Dash')}
+            className={`pointer-events-auto touch-none relative w-[60px] h-[60px] rounded-full flex flex-col items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              hud.dashReady
+                ? 'bg-[#122226]/92 text-amber-300 shadow-lg shadow-black/45'
+                : 'bg-[#0E181B]/75 text-slate-500'
+            }`}
+          >
+            <svg
+              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+              viewBox="0 0 60 60"
+              aria-hidden="true"
+            >
+              <circle
+                cx="30"
+                cy="30"
+                r="25"
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="3"
+              />
+              <circle
+                cx="30"
+                cy="30"
+                r="25"
+                fill="none"
+                stroke={hud.dashReady ? '#F59E0B' : '#64748B'}
+                strokeWidth="3"
+                strokeDasharray={dashCircumference}
+                strokeDashoffset={dashStrokeOffset}
+                strokeLinecap="round"
+              />
+            </svg>
+            <Wind className="w-5 h-5" />
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-0.5">
+              {t('Dash')}
+            </span>
+          </button>
+        );
+
+        return (
+          <>
+            {/* Default dock for whichever buttons have not been custom-positioned */}
+            {(!hasCustomSuperPos || !hasCustomDashPos) && (
+              <div
+                className="pointer-events-none absolute bottom-[162px] right-4 lg:bottom-6 lg:right-6 [@media(pointer:coarse)]:bottom-[162px] [@media(pointer:coarse)]:right-4 z-20 pb-safe flex flex-row items-end gap-3 transition-opacity duration-150 origin-bottom-right"
+                style={{ opacity: hudOpacity }}
+              >
+                {!hasCustomSuperPos && (
+                  <div
+                    className="flex items-center justify-center"
+                    style={{
+                      width: `${Math.round(68 * superCfg.scale)}px`,
+                      height: `${Math.round(68 * superCfg.scale)}px`,
+                    }}
+                  >
+                    <div style={{ transform: `scale(${superCfg.scale})` }}>
+                      {superBtnNode}
+                    </div>
+                  </div>
+                )}
+                {!hasCustomDashPos && (
+                  <div
+                    className="flex items-center justify-center"
+                    style={{
+                      width: `${Math.round(60 * dashCfg.scale)}px`,
+                      height: `${Math.round(60 * dashCfg.scale)}px`,
+                    }}
+                  >
+                    <div style={{ transform: `scale(${dashCfg.scale})` }}>
+                      {dashBtnNode}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Custom-positioned Super Button */}
+            {hasCustomSuperPos && (
+              <div
+                className="pointer-events-none absolute z-20 transition-opacity duration-150"
+                style={{
+                  left: `${(superCfg.x ?? 0.78) * 100}%`,
+                  top: `${(superCfg.y ?? 0.5) * 100}%`,
+                  transform: `translate(-50%, -50%) scale(${superCfg.scale})`,
+                  opacity: hudOpacity,
+                }}
+              >
+                {superBtnNode}
+              </div>
+            )}
+
+            {/* Custom-positioned Dash Button */}
+            {hasCustomDashPos && (
+              <div
+                className="pointer-events-none absolute z-20 transition-opacity duration-150"
+                style={{
+                  left: `${(dashCfg.x ?? 0.9) * 100}%`,
+                  top: `${(dashCfg.y ?? 0.5) * 100}%`,
+                  transform: `translate(-50%, -50%) scale(${dashCfg.scale})`,
+                  opacity: hudOpacity,
+                }}
+              >
+                {dashBtnNode}
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {/* Subtle Bottom Status Strip: centered between mobile dual joysticks, bottom-left on desktop with mouse controls hint */}
       <div
@@ -758,11 +1100,28 @@ export function GameHud({
       >
         <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-mono-tabular text-slate-300/95 drop-shadow whitespace-nowrap">
           <span className="hidden sm:inline">{hud.zoneName}</span>
+          {hud.mode !== 'pvp' && hud.difficulty && hud.difficulty !== 'normal' && (
+            <>
+              <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
+              <span
+                className={`font-semibold ${
+                  hud.difficulty === 'hard' ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {t(hud.difficulty === 'hard' ? 'Difícil' : 'Fácil')}{' '}
+                {(hud.scoreMultiplier ?? 1).toFixed(1)}×
+              </span>
+            </>
+          )}
           <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
           {hud.mode === 'arena' && typeof hud.arenaEnemiesRemaining === 'number' && (
             <>
-              <span className="text-emerald-300 font-semibold">
-                {hud.arenaEnemiesRemaining} restam
+              <span
+                className={`font-semibold ${
+                  colorblindMode ? 'text-sky-300' : 'text-emerald-300'
+                }`}
+              >
+                {t('{count} restam', { count: hud.arenaEnemiesRemaining })}
               </span>
               <span className="text-slate-500" aria-hidden="true">·</span>
             </>
@@ -777,7 +1136,9 @@ export function GameHud({
           <span className="sm:hidden text-slate-300">{formatTime(hud.elapsedSec)}</span>
           <span className="hidden lg:inline text-slate-500" aria-hidden="true">·</span>
           <span className="hidden lg:inline font-sans text-[11px] text-slate-400">
-            WASD · Esq. Atirar · Dir./Q Super · Espaço Dash
+            {isSkillTree
+              ? t('WASD · Esq. Atirar · Dir./Q Super · Espaço Dash · T Árvore')
+              : t('WASD · Esq. Atirar · Dir./Q Super · Espaço Dash')}
           </span>
         </div>
       </div>

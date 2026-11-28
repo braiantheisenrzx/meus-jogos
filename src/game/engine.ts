@@ -9,12 +9,15 @@ import {
   BOSS_ATTRIBUTES,
   BOSS_ENCOUNTERS,
   ENEMY_ARCHETYPES,
+  MAX_DUNGEON_WAVE,
   MAX_GAME_WAVE,
   RELICS,
   SCORE_PER_BOSS_ELIMINATION,
   SCORE_PER_ELIMINATION,
   SCORE_PER_MEGA_BOSS_BONUS,
   STARTERS,
+  getDifficultyConfig,
+  getMaxWaveForMode,
   getSkinById,
   getTmIconForType,
   getZoneForWave,
@@ -29,14 +32,18 @@ import {
   drawGbaExplosionRing,
   drawGbaFreezeCrystal,
   drawGbaFreezeOverlay,
+  GbaMeleeStyle,
   drawGbaLightningBolt,
   drawGbaMeleeAimCone,
   drawGbaMeleeSlash,
   drawGbaMeteor,
   drawGbaParalyzeSpark,
+  drawGbaPlayerStatusAura,
+  drawGbaPlayerStatusIndicators,
   drawGbaPoisonBubble,
   drawGbaProjectile,
   drawGbaWillOWisp,
+  PlayerStatusVisual,
 } from './gbaAttackVfx';
 import {
   MapObstacle,
@@ -49,6 +56,11 @@ import {
   generateMapObstacles,
   resolveCircleAgainstObstacles,
 } from './mapObstacles';
+import {
+  AppLanguage,
+  DEFAULT_LANGUAGE,
+  translateGameText,
+} from './i18n';
 import { spriteCollab } from './spriteLoader';
 import { getPokemonUpgrades, resolveStarterVisual } from './storage';
 import { getUploadedBerrySprite } from './uploadedIconSheets';
@@ -85,10 +97,13 @@ import {
   BossAttributeId,
   BossHudInfo,
   BossRewardPayload,
+  DifficultyConfig,
   EnemyArchetype,
+  GameDifficulty,
   GameMode,
   GameState,
   GbaExtraTypeId,
+  GbaStatusId,
   HudSnapshot,
   LevelUpChoice,
   MoveId,
@@ -103,18 +118,46 @@ import {
   StoryPhase,
 } from './types';
 import {
+  SkillTreeComputedBonuses,
+  SkillTreeNodeId,
+  SkillTreePayload,
+  SkillTreeRanks,
+  canUnlockSkillTreeNode,
+  computeSkillTreeBonuses,
+  countUnlockedSkillTreeRanks,
+  createInitialSkillTreeRanks,
+} from './skillTree';
+import {
   STORY_CHAPTERS,
   StoryChapterDef,
   getStoryBossById,
   getStoryEnemyById,
   isStoryPlayableStarter,
 } from './storyMode';
+import {
+  StoryTerrainEffect,
+  StoryTerrainKind,
+  evaluateStoryTerrainInteraction,
+  sampleStoryTerrainAt,
+} from './storyTerrainInteractions';
+import {
+  ControlsLayout,
+  createDefaultControlsLayout,
+  sanitizeControlsLayout,
+} from './displaySettings';
 import { clientToCanvasLocal, getLogicalElementSize } from './viewportTransform';
+import {
+  drawDustPuffParticle,
+  drawShieldShardParticle,
+  drawSparkStreakParticle,
+  getZoneDustPalette,
+} from './particleSystem';
+import { GlobalEnvironmentController } from './environmentEffects';
 
 const DUNGEON_WORLD_HALF = 1050;
 const ARENA_WORLD_HALF = 475;
 const WAVE_DURATION_SEC = 26;
-const MAX_PARTICLES = 240;
+const MAX_PARTICLES = 340;
 const MAX_PICKUPS = 140;
 const MAX_DAMAGE_NUMBERS = 44;
 const PVP_BURST_CADENCE_SEC = 0.22;
@@ -418,6 +461,9 @@ interface ParticleFx {
     | 'circle'
     | 'ring'
     | 'spark'
+    | 'spark_streak'
+    | 'dust'
+    | 'shard'
     | 'bolt'
     | 'star'
     | 'crit_star'
@@ -430,11 +476,15 @@ interface ParticleFx {
     | 'coin_glint'
     | 'zzz'
     | 'heart';
+  layer?: 'ground' | 'air';
   tx?: number;
   ty?: number;
   angle?: number;
+  spin?: number;
   drag?: number;
   gravity?: number;
+  growRate?: number;
+  outline?: string;
 }
 
 interface DamageNumber {
@@ -473,7 +523,7 @@ interface MeleeSlashFx {
   isCross: boolean;
   life: number;
   maxLife: number;
-  style?: 'scyther' | 'ceruledge' | 'aegislash_spin' | 'sandile_claw';
+  style?: GbaMeleeStyle;
   isShiny?: boolean;
   isRemote?: boolean;
 }
@@ -508,7 +558,8 @@ function getMistZoneStyle(zoneName: string): MistZoneStyle {
     zoneName.includes('Vulcânica') ||
     zoneName.includes('Escarlates') ||
     zoneName.includes('Forja') ||
-    zoneName.includes('Dragões')
+    zoneName.includes('Dragões') ||
+    zoneName.includes('Carmesim')
   ) {
     return {
       primaryRgb: '251, 168, 112',
@@ -520,7 +571,7 @@ function getMistZoneStyle(zoneName: string): MistZoneStyle {
   if (
     zoneName.includes('Geleira') ||
     zoneName.includes('Coralina') ||
-    zoneName.includes('Abismo') ||
+    zoneName.includes('Submerso') ||
     zoneName.includes('Nuvens')
   ) {
     return {
@@ -581,7 +632,13 @@ function getMistZoneStyle(zoneName: string): MistZoneStyle {
       densityMult: 0.72,
     };
   }
-  if (zoneName.includes('Astral')) {
+  if (
+    zoneName.includes('Astral') ||
+    zoneName.includes('Paradoxal') ||
+    zoneName.includes('Eterno') ||
+    zoneName.includes('Ultracósmica') ||
+    zoneName.includes('Torre')
+  ) {
     return {
       primaryRgb: '198, 220, 252',
       secondaryRgb: '152, 182, 238',
@@ -601,6 +658,7 @@ function getMistZoneStyle(zoneName: string): MistZoneStyle {
 export interface DungeonEngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onLevelUpReady: (level: number, choices: LevelUpChoice[]) => void;
+  onSkillTreeReady?: (payload: SkillTreePayload) => void;
   onBossRewardReady: (payload: BossRewardPayload) => void;
   onArenaUpgradeReady: (payload: ArenaUpgradePayload) => void;
   onStoryDialogue?: (payload: StoryDialoguePayload) => void;
@@ -614,6 +672,8 @@ export interface DungeonEngineCallbacks {
   ) => void;
   onRunOver: (payload: {
     mode: GameMode;
+    difficulty?: GameDifficulty;
+    scoreMultiplier?: number;
     starterId: StarterId;
     isShiny: boolean;
     pokemonType: PokemonTypeId;
@@ -652,6 +712,7 @@ export class DungeonWaveEngine {
 
   private state: GameState = 'TITLE_MENU';
   private gameMode: GameMode = 'dungeon';
+  private difficulty: GameDifficulty = 'normal';
   private worldHalf = DUNGEON_WORLD_HALF;
   private progress: PlayerProgress;
   private starter: StarterDefinition = STARTERS[0];
@@ -673,12 +734,19 @@ export class DungeonWaveEngine {
   private storyPortalPos: { x: number; y: number } | null = null;
   private storyNextActionAfterDialogue: 'play' | 'pokeball_choice' | 'victory' = 'play';
   private storyBerryTimer = 9;
+  private activeStoryTerrainEffect: StoryTerrainEffect | null = null;
+  private storyTerrainTickAccum = 0;
+  private storyTerrainVfxAccum = 0;
+  private storyTerrainCalloutCooldown = 0;
+  private storyTerrainEnemyTickAccum = 0;
 
   // Camera & Display Options
   private camX = 0;
   private camY = 0;
   private cameraZoom = 1;
   private hudOpacity = 1;
+  private colorblindMode = false;
+  private language: AppLanguage = DEFAULT_LANGUAGE;
   private shakeTimer = 0;
   private shakeIntensity = 0;
 
@@ -698,6 +766,9 @@ export class DungeonWaveEngine {
   private level = 1;
   private hurtInvuln = 0;
   private playerHitFlash = 0;
+  private playerDamageFlashTimer = 0;
+  private playerDamageFlashMax = 0.28;
+  private playerDamageFlashIntensity = 0;
   private dashCooldown = 0;
   private dashMaxCooldown = 3.2;
   private dashActiveTimer = 0;
@@ -710,10 +781,41 @@ export class DungeonWaveEngine {
   private dittoTransformTimer = 0;
   private dittoTransformMaxTimer = 50;
   private playerBurnTimer = 0;
+  private playerBurnMaxDuration = 4.2;
   private playerBurnTickAccum = 0;
   private playerBurnVfxAccum = 0;
   private playerBurnDps = 4;
+  private playerPoisonTimer = 0;
+  private playerPoisonMaxDuration = 4.5;
+  private playerPoisonTickAccum = 0;
+  private playerPoisonDps = 3.5;
+  private playerParalyzeTimer = 0;
+  private playerParalyzeMaxDuration = 3.4;
+  private playerParalyzeStunTimer = 0;
+  private playerParalyzeJoltCooldown = 0;
+  private playerSleepTimer = 0;
+  private playerSleepMaxDuration = 1.9;
+  private playerFreezeTimer = 0;
+  private playerFreezeMaxDuration = 1.3;
+  private playerConfuseTimer = 0;
+  private playerConfuseMaxDuration = 2.6;
+  private playerStatusVfxAccum = 0;
+  private playerStatusImmunityCooldown = 0;
   private shinySparkleAccum = 0;
+  private walkDustAccum = 0;
+  private dashTrailAccum = 0;
+  private walkStrideSign = 1;
+  private bossDustAccum = 0;
+
+  // Skill Tree Mode state (3-branch radial progression, no TMs, no Guild Shop upgrades)
+  private skillTreeRanks: SkillTreeRanks = createInitialSkillTreeRanks();
+  private skillTreePoints = 0;
+  private skillTreeBonuses: SkillTreeComputedBonuses = computeSkillTreeBonuses(
+    createInitialSkillTreeRanks()
+  );
+  private skillTreeSpeedSurgeTimer = 0;
+  private skillTreeBarrierCooldown = 18;
+  private pendingSkillTreeOpenReason: 'level_up' | 'boss' | null = null;
 
   // Gacha 2 unique Pokémon mechanics state
   private magikarpSuperCount = 0;
@@ -762,6 +864,35 @@ export class DungeonWaveEngine {
   // Run telemetry
   private wave = 1;
   private waveTimer = 0;
+  private waveTransition: {
+    phase: 'fade_out' | 'fade_in';
+    timer: number;
+    fadeOutDur: number;
+    fadeInDur: number;
+    peakAlpha: number;
+    targetWave: number;
+    zoneChanged: boolean;
+    groutColor: string;
+    accentColor: string;
+  } | null = null;
+  private levelUpFlashFx: {
+    timer: number;
+    maxDuration: number;
+    accentColor: string;
+    particles: Array<{
+      angle: number;
+      speed: number;
+      dist: number;
+      driftY: number;
+      size: number;
+      color: string;
+      kind: 'star' | 'orb' | 'streak';
+      twinklePhase: number;
+      life: number;
+      maxLife: number;
+      drag: number;
+    }>;
+  } | null = null;
   private elapsedSec = 0;
   private koCount = 0;
   private coinsRun = 0;
@@ -856,6 +987,7 @@ export class DungeonWaveEngine {
   private obstacles: MapObstacle[] = [];
   private mistParticles: MistParticle[] = [];
   private mistSpriteCache = new Map<string, HTMLCanvasElement[]>();
+  private globalEnv = new GlobalEnvironmentController();
 
   private keys = new Set<string>();
   // Left mobile movement joystick
@@ -879,6 +1011,7 @@ export class DungeonWaveEngine {
 
   // Desktop mouse aim & hold-left-click shooting state vs mobile touch dual-stick mode
   private touchMode = false;
+  private controlsLayout: ControlsLayout = createDefaultControlsLayout();
   private mouseAimActive = true;
   private mouseInsideCanvas = false;
   private mouseScreenX = 0;
@@ -1130,13 +1263,15 @@ export class DungeonWaveEngine {
     mode: GameMode = 'dungeon',
     preserveCoop = false,
     spawnOverride?: { x: number; y: number },
-    storyStartChapterIndex = 0
+    storyStartChapterIndex = 0,
+    difficulty: GameDifficulty = 'normal'
   ): void {
     if (!preserveCoop) {
       this.clearCoopSession();
     }
     this.progress = progress;
     this.gameMode = mode;
+    this.difficulty = mode === 'pvp' ? 'normal' : difficulty;
     const isOpenClearing = mode === 'arena' || mode === 'pvp';
     const isStory = mode === 'story';
     const clampedStoryStartIdx = Math.max(
@@ -1207,7 +1342,13 @@ export class DungeonWaveEngine {
     }
 
     const activeUpgrades = getPokemonUpgrades(this.progress, this.starter.id);
-    const bonusHp = activeUpgrades.vitality * 15;
+    const bonusHp = mode === 'skill_tree' ? 0 : activeUpgrades.vitality * 15;
+    this.skillTreeRanks = createInitialSkillTreeRanks();
+    this.skillTreeBonuses = computeSkillTreeBonuses(this.skillTreeRanks);
+    this.skillTreePoints = mode === 'skill_tree' ? 1 : 0;
+    this.skillTreeSpeedSurgeTimer = 0;
+    this.skillTreeBarrierCooldown = 18;
+    this.pendingSkillTreeOpenReason = null;
     if (mode === 'pvp') {
       // Balanced PvP stats: equalized HP (no Guild Shop disparity) + Brawl Stars ammo pool
       this.maxHp = Math.round(this.starter.baseHp * 2.6);
@@ -1233,6 +1374,8 @@ export class DungeonWaveEngine {
     this.level = 1;
     this.hurtInvuln = mode === 'pvp' ? 1.5 : 0;
     this.playerHitFlash = 0;
+    this.playerDamageFlashTimer = 0;
+    this.playerDamageFlashIntensity = 0;
     this.clearScreenShake();
     this.dashCooldown = 0;
     this.dashActiveTimer = 0;
@@ -1246,11 +1389,12 @@ export class DungeonWaveEngine {
       this.superCharge = 0;
       this.superReadyNotified = false;
     }
-    this.playerBurnTimer = 0;
-    this.playerBurnTickAccum = 0;
-    this.playerBurnVfxAccum = 0;
-    this.playerBurnDps = 4;
+    this.clearPlayerStatuses();
     this.shinySparkleAccum = 0;
+    this.walkDustAccum = 0;
+    this.dashTrailAccum = 0;
+    this.walkStrideSign = 1;
+    this.bossDustAccum = 0;
 
     this.magikarpSuperCount = 0;
     this.gyaradosFormTimer = 0;
@@ -1288,6 +1432,13 @@ export class DungeonWaveEngine {
 
     this.wave = 1;
     this.waveTimer = 0;
+    this.waveTransition = null;
+    this.levelUpFlashFx = null;
+    this.activeStoryTerrainEffect = null;
+    this.storyTerrainTickAccum = 0;
+    this.storyTerrainVfxAccum = 0;
+    this.storyTerrainCalloutCooldown = 0;
+    this.storyTerrainEnemyTickAccum = 0;
     this.elapsedSec = 0;
     this.koCount = 0;
     this.coinsRun = 0;
@@ -1389,6 +1540,7 @@ export class DungeonWaveEngine {
         }
       }
       this.initMistParticles();
+      this.globalEnv.reset(this.getCurrentVisualZoneName());
       this.joyPointerId = null;
       this.joyVecX = 0;
       this.joyVecY = 0;
@@ -1399,6 +1551,7 @@ export class DungeonWaveEngine {
 
     this.obstacles = isOpenClearing ? [] : generateMapObstacles(this.worldHalf);
     this.initMistParticles();
+    this.globalEnv.reset(this.getCurrentVisualZoneName());
 
     this.joyPointerId = null;
     this.joyVecX = 0;
@@ -1547,6 +1700,11 @@ export class DungeonWaveEngine {
     this.superActivationFx = null;
     this.arenaHazards = [];
     this.groundPatches = [];
+    this.activeStoryTerrainEffect = null;
+    this.storyTerrainTickAccum = 0;
+    this.storyTerrainVfxAccum = 0;
+    this.storyTerrainCalloutCooldown = 0;
+    this.storyTerrainEnemyTickAccum = 0;
     this.spawnAccum = 0;
 
     this.px = chapter.playerSpawn.x;
@@ -1554,6 +1712,8 @@ export class DungeonWaveEngine {
     this.camX = this.px;
     this.camY = this.py;
     this.hurtInvuln = 1.2;
+    this.playerDamageFlashTimer = 0;
+    this.playerDamageFlashIntensity = 0;
 
     if (this.storyPhase === 'find_pokeball') {
       // Spawn a few scouting wild Pokémon along the path to the Lost Pokéball
@@ -1706,6 +1866,10 @@ export class DungeonWaveEngine {
     this.emitHud(true);
   }
 
+  private getActiveDifficultyConfig(): DifficultyConfig {
+    return getDifficultyConfig(this.gameMode === 'pvp' ? 'normal' : this.difficulty);
+  }
+
   public computeScore(): number {
     if (this.coopRoom && !this.coopIsHost && this.coopRemoteScore > 0) {
       return this.coopRemoteScore;
@@ -1715,12 +1879,87 @@ export class DungeonWaveEngine {
       regularEliminations * SCORE_PER_ELIMINATION +
       this.bossesDefeated * SCORE_PER_BOSS_ELIMINATION +
       this.megaBossesDefeated * SCORE_PER_MEGA_BOSS_BONUS;
-    return Math.round(this.isShinyRun ? raw * 1.05 : raw);
+    const shinyMult = this.isShinyRun ? 1.05 : 1;
+    const diffMult = this.getActiveDifficultyConfig().scoreMult;
+    return Math.round(raw * shinyMult * diffMult);
   }
 
   public endRunEarly(): void {
     if (this.state === 'TITLE_MENU' || this.state === 'GAME_OVER') return;
     this.finishRun('extracted');
+  }
+
+  public openSkillTree(reason: 'level_up' | 'boss' | 'manual' = 'manual'): void {
+    if (this.gameMode !== 'skill_tree') return;
+    if (this.state !== 'PLAYING' && this.state !== 'SKILL_TREE') return;
+    this.state = 'SKILL_TREE';
+    this.clearScreenShake();
+    this.joyPointerId = null;
+    this.joyVecX = 0;
+    this.joyVecY = 0;
+    this.keys.clear();
+    if (reason !== 'manual') {
+      soundEngine.playLevelUp();
+    } else {
+      soundEngine.playUi('modal_open');
+    }
+    this.emitHud(true);
+    this.callbacks.onSkillTreeReady?.({
+      level: this.level,
+      points: this.skillTreePoints,
+      ranks: { ...this.skillTreeRanks },
+      reason,
+    });
+  }
+
+  public unlockSkillTreeNode(nodeId: SkillTreeNodeId): boolean {
+    if (this.gameMode !== 'skill_tree') return false;
+    if (!canUnlockSkillTreeNode(this.skillTreeRanks, this.skillTreePoints, nodeId)) {
+      soundEngine.playUi('error_denied');
+      return false;
+    }
+    const prevBonusHp = this.skillTreeBonuses.bonusMaxHp;
+    const prevBarrierRatio = this.skillTreeBonuses.barrierRatio;
+
+    this.skillTreePoints = Math.max(0, this.skillTreePoints - 1);
+    this.skillTreeRanks = {
+      ...this.skillTreeRanks,
+      [nodeId]: (this.skillTreeRanks[nodeId] ?? 0) + 1,
+    };
+    this.skillTreeBonuses = computeSkillTreeBonuses(this.skillTreeRanks);
+
+    const newMaxHp = this.starter.baseHp + this.skillTreeBonuses.bonusMaxHp;
+    const hpDelta = Math.max(0, newMaxHp - (this.starter.baseHp + prevBonusHp));
+    this.maxHp = newMaxHp;
+    if (hpDelta > 0) {
+      this.hp = Math.min(this.maxHp, this.hp + hpDelta);
+    }
+    if (nodeId === 'def_apex') {
+      this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.4));
+    }
+    if (this.skillTreeBonuses.barrierRatio > prevBarrierRatio) {
+      const shieldAmt = Math.max(12, Math.round(this.maxHp * this.skillTreeBonuses.barrierRatio));
+      this.playerArmorMaxHp = Math.max(this.playerArmorMaxHp, shieldAmt);
+      this.playerArmorHp = Math.max(this.playerArmorHp, shieldAmt);
+      this.skillTreeBarrierCooldown = 18;
+    }
+
+    soundEngine.playUi('shop_purchase');
+    this.emitHud(true);
+    this.callbacks.onSkillTreeReady?.({
+      level: this.level,
+      points: this.skillTreePoints,
+      ranks: { ...this.skillTreeRanks },
+      reason: 'manual',
+    });
+    return true;
+  }
+
+  public closeSkillTree(): void {
+    if (this.state !== 'SKILL_TREE') return;
+    soundEngine.playUi('modal_close');
+    this.state = 'PLAYING';
+    this.emitHud(true);
   }
 
   public triggerDash(): void {
@@ -1730,24 +1969,55 @@ export class DungeonWaveEngine {
     soundEngine.unlock();
     const speedMult = this.getMoveSpeed();
     const dirLen = Math.hypot(this.facingX, this.facingY) || 1;
-    const isPvpMeleeDash = this.gameMode === 'pvp' && this.isMeleeStarter();
-    const dashSpeedFactor = isPvpMeleeDash ? 3.65 : 2.85;
-    const dashDuration = isPvpMeleeDash ? 0.26 : 0.2;
+    const isMelee = this.isMeleeStarter();
+    const isPvpMeleeDash = this.gameMode === 'pvp' && isMelee;
+    const isArenaMeleeDash = this.gameMode === 'arena' && isMelee;
+    const stDashBoost =
+      this.gameMode === 'skill_tree' ? 1 + this.skillTreeBonuses.dashSpeedBonus : 1;
+    const dashSpeedFactor =
+      (isPvpMeleeDash ? 2.4 : isArenaMeleeDash ? 2.2 : 2.85) * stDashBoost;
+    const dashDuration = isPvpMeleeDash ? 0.18 : isArenaMeleeDash ? 0.16 : 0.2;
     this.dashVx = (this.facingX / dirLen) * (speedMult * dashSpeedFactor);
     this.dashVy = (this.facingY / dirLen) * (speedMult * dashSpeedFactor);
     this.dashActiveTimer = dashDuration;
-    this.hurtInvuln = Math.max(this.hurtInvuln, isPvpMeleeDash ? 0.38 : 0.34);
+    const stInvulnBonus =
+      this.gameMode === 'skill_tree' ? this.skillTreeBonuses.dashInvulnBonus : 0;
+    this.hurtInvuln = Math.max(
+      this.hurtInvuln,
+      (isPvpMeleeDash || isArenaMeleeDash ? 0.32 : 0.34) + stInvulnBonus
+    );
 
     const speedReduction =
-      this.gameMode === 'pvp'
+      this.gameMode === 'pvp' || this.gameMode === 'skill_tree'
         ? 0
         : this.bossAttrLevels.speed * 0.28 + this.arenaUpgradeLevels.speed * 0.18;
-    const baseDashMax = Math.max(1.25, 3.2 - speedReduction);
+    const stDashCdMult =
+      this.gameMode === 'skill_tree'
+        ? Math.max(0.38, 1 - this.skillTreeBonuses.dashCooldownReduction)
+        : 1;
+    const baseDashMax = Math.max(0.95, (3.2 - speedReduction) * stDashCdMult);
     const isZorua = this.getEffectiveStarter().id === 'zorua';
-    this.dashMaxCooldown = isZorua ? Math.max(0.7, baseDashMax * 0.55) : baseDashMax;
+    this.dashMaxCooldown = isZorua ? Math.max(0.65, baseDashMax * 0.55) : baseDashMax;
     this.dashCooldown = this.dashMaxCooldown;
 
+    if (this.gameMode === 'skill_tree' && this.skillTreeBonuses.phantomDashBurst) {
+      this.skillTreeSpeedSurgeTimer = Math.max(this.skillTreeSpeedSurgeTimer, 1.5);
+      this.spawnRing(this.px, this.py, '#38BDF8', 78);
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const dx = e.x - this.px;
+        const dy = e.y - this.py;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.1 && d <= 92 + e.archetype.radius) {
+          const kb = e.archetype.isBoss ? 70 : 210;
+          e.knockVx += (dx / d) * kb;
+          e.knockVy += (dy / d) * kb;
+        }
+      }
+    }
+
     this.spawnRing(this.px, this.py, this.isShinyRun ? '#FDE047' : '#F8FAFC', 22);
+    this.spawnDashDustBurst(this.px, this.py, this.dashVx, this.dashVy);
     soundEngine.playDash();
     this.emitHud(true);
   }
@@ -3224,8 +3494,11 @@ export class DungeonWaveEngine {
         const waveR = 230;
         const healAmt = Math.round(this.maxHp * 0.35);
         this.hp = Math.min(this.maxHp, this.hp + healAmt);
-        this.playerBurnTimer = 0;
-        this.playerBurnTickAccum = 0;
+        const hadNegativeStatus = this.hasNegativePlayerStatus();
+        this.clearPlayerStatuses();
+        if (hadNegativeStatus) {
+          this.addDamageNumber(this.px, this.py - 40, 'STATUS CURADO!', '#67E8F9', 1.05);
+        }
         this.activeSupers.push({
           kind: 'area_burst',
           x: this.px,
@@ -4057,12 +4330,19 @@ export class DungeonWaveEngine {
     this.unbindEvents();
   }
 
+  private getCurrentModeMaxWave(): number {
+    return getMaxWaveForMode(this.gameMode);
+  }
+
   private getWaveDamageMultiplier(): number {
-    // Smooth scaling across waves 1..150 so both player and enemies grow stronger together
+    // Smooth scaling across waves 1..250 so both player and enemies grow stronger together
     return 1 + Math.max(0, this.wave - 1) * 0.08;
   }
 
   private getPlayerDamageAttributeBonus(): number {
+    if (this.gameMode === 'skill_tree') {
+      return this.skillTreeBonuses.damageBonus;
+    }
     const upgrades = getPokemonUpgrades(this.progress, this.starter.id);
     return (
       upgrades.power * 0.1 +
@@ -4141,11 +4421,36 @@ export class DungeonWaveEngine {
     const burrowBoost = this.garchompBurrowTimer > 0 ? 1.75 : 1;
     const vanishBoost = this.giratinaVanishTimer > 0 ? 1.45 : 1;
     const vulnSlow = this.baxcaliburVulnTimer > 0 ? 0.58 : 1;
-    const extraMult = shadowBoost * furyBoost * stealthBoost * burrowBoost * vanishBoost * vulnSlow;
+    const paralyzeSlow =
+      this.playerParalyzeStunTimer > 0 ? 0.18 : this.playerParalyzeTimer > 0 ? 0.68 : 1;
+    const freezeSlow = this.playerFreezeTimer > 0 ? 0.22 : 1;
+    const storyTerrainMult =
+      this.gameMode === 'story' && this.activeStoryTerrainEffect
+        ? this.activeStoryTerrainEffect.speedMult
+        : 1;
+    const extraMult =
+      shadowBoost *
+      furyBoost *
+      stealthBoost *
+      burrowBoost *
+      vanishBoost *
+      vulnSlow *
+      paralyzeSlow *
+      freezeSlow *
+      storyTerrainMult;
     if (this.gameMode === 'pvp') {
       const slowFactor = this.pvpSlowTimer > 0 ? 0.62 : 1;
       const stunFactor = this.pvpStunTimer > 0 ? 0.15 : 1;
       return this.starter.baseSpeed * extraMult * slowFactor * stunFactor;
+    }
+    if (this.gameMode === 'skill_tree') {
+      const surgeMult = this.skillTreeSpeedSurgeTimer > 0 ? 1.32 : 1;
+      return (
+        this.starter.baseSpeed *
+        (1 + this.skillTreeBonuses.moveSpeedBonus) *
+        surgeMult *
+        extraMult
+      );
     }
     const upgrades = getPokemonUpgrades(this.progress, this.starter.id);
     return (
@@ -4168,24 +4473,35 @@ export class DungeonWaveEngine {
 
   private getCooldownMultiplier(): number {
     if (this.gameMode === 'pvp') return 1;
+    if (this.gameMode === 'skill_tree') {
+      return Math.max(0.45, 1 - this.skillTreeBonuses.attackCooldownReduction);
+    }
     return Math.max(0.4, 1 - this.bossAttrLevels.cooldown * 0.12);
   }
 
   private getRegenPerSec(): number {
+    if (this.gameMode === 'skill_tree') {
+      return this.skillTreeBonuses.regenPerSec;
+    }
     return this.bossAttrLevels.regen * 2.5;
   }
 
   private getXpGainMultiplier(): number {
+    if (this.gameMode === 'skill_tree') return 1;
     return 1 + this.relicLevels.exp_share * 0.18;
   }
 
   private getFortuneMultiplier(): number {
+    if (this.gameMode === 'skill_tree') return 1;
     const upgrades = getPokemonUpgrades(this.progress, this.starter.id);
     return 1 + upgrades.fortune * 0.15 + this.relicLevels.amulet_coin * 0.25;
   }
 
   private getCritChance(): number {
     if (this.gameMode === 'pvp') return 0.08;
+    if (this.gameMode === 'skill_tree') {
+      return Math.min(0.8, 0.08 + this.skillTreeBonuses.critChanceBonus);
+    }
     return Math.min(0.75, 0.1 + this.relicLevels.scope_lens * 0.12);
   }
 
@@ -4198,6 +4514,9 @@ export class DungeonWaveEngine {
   }
 
   private getMagnetRadius(): number {
+    if (this.gameMode === 'skill_tree') {
+      return 96;
+    }
     const upgrades = getPokemonUpgrades(this.progress, this.starter.id);
     return (
       86 *
@@ -4219,20 +4538,76 @@ export class DungeonWaveEngine {
     this.titleBackdropRendered = false;
   }
 
-  public setDisplayOptions(zoom: number, hudOpacity: number): void {
+  private getHpBarColor(ratio: number): string {
+    if (this.colorblindMode) {
+      return ratio > 0.4 ? '#38BDF8' : ratio > 0.2 ? '#FACC15' : '#F97316';
+    }
+    return ratio > 0.4 ? '#10B981' : ratio > 0.2 ? '#F59E0B' : '#EF4444';
+  }
+
+  public setDisplayOptions(
+    zoom: number,
+    hudOpacity: number,
+    controlsLayout?: ControlsLayout,
+    colorblindMode?: boolean,
+    language?: AppLanguage
+  ): void {
     const clampedZoom = Math.max(0.75, Math.min(1.3, Number.isFinite(zoom) ? zoom : 1));
     const clampedOpacity = Math.max(
       0.35,
       Math.min(1, Number.isFinite(hudOpacity) ? hudOpacity : 1)
     );
+    const nextLayout = controlsLayout
+      ? sanitizeControlsLayout(controlsLayout)
+      : this.controlsLayout;
+    const nextColorblind =
+      typeof colorblindMode === 'boolean' ? colorblindMode : this.colorblindMode;
+    const nextLanguage = language ?? this.language;
+    const layoutChanged =
+      controlsLayout !== undefined &&
+      JSON.stringify(nextLayout) !== JSON.stringify(this.controlsLayout);
     const changed =
       Math.abs(this.cameraZoom - clampedZoom) > 0.001 ||
-      Math.abs(this.hudOpacity - clampedOpacity) > 0.001;
+      Math.abs(this.hudOpacity - clampedOpacity) > 0.001 ||
+      this.colorblindMode !== nextColorblind ||
+      this.language !== nextLanguage ||
+      layoutChanged;
     this.cameraZoom = clampedZoom;
     this.hudOpacity = clampedOpacity;
+    this.controlsLayout = nextLayout;
+    this.colorblindMode = nextColorblind;
+    this.language = nextLanguage;
     if (changed && this.state !== 'TITLE_MENU') {
       this.render();
     }
+  }
+
+  private getMoveJoystickHome(w: number, h: number): { x: number; y: number; scale: number; isCustomPos: boolean } {
+    const cfg = this.controlsLayout.moveJoystick;
+    const scale = cfg.scale;
+    if (cfg.x !== null && cfg.y !== null) {
+      return { x: cfg.x * w, y: cfg.y * h, scale, isCustomPos: true };
+    }
+    return {
+      x: Math.max(74, Math.min(104, w * 0.19)),
+      y: h - 94,
+      scale,
+      isCustomPos: false,
+    };
+  }
+
+  private getAimJoystickHome(w: number, h: number): { x: number; y: number; scale: number; isCustomPos: boolean } {
+    const cfg = this.controlsLayout.aimJoystick;
+    const scale = cfg.scale;
+    if (cfg.x !== null && cfg.y !== null) {
+      return { x: cfg.x * w, y: cfg.y * h, scale, isCustomPos: true };
+    }
+    return {
+      x: Math.min(w - 74, Math.max(w - 104, w * 0.81)),
+      y: h - 94,
+      scale,
+      isCustomPos: false,
+    };
   }
 
   private bindEvents(): void {
@@ -4330,17 +4705,38 @@ export class DungeonWaveEngine {
       return;
     }
 
-    // Mobile Dual-Joystick Controls (Brawl Stars layout: Left half = Move, Right half = Aim & Fire)
+    // Mobile Dual-Joystick Controls (supports custom relocated/resized pads & left-handed swaps)
     this.touchMode = true;
     this.mouseAimActive = false;
     this.isMouseFiring = false;
 
-    const minJoyY = Math.min(110, Math.max(66, this.viewHeight * 0.22));
-    const maxJoyY = Math.max(minJoyY + 20, this.viewHeight - 54);
-    const isLeftHalf = localX < this.viewWidth * 0.5;
-    if (isLeftHalf) {
+    const moveHome = this.getMoveJoystickHome(this.viewWidth, this.viewHeight);
+    const aimHome = this.getAimJoystickHome(this.viewWidth, this.viewHeight);
+    const anyCustomPos = moveHome.isCustomPos || aimHome.isCustomPos;
+
+    let chooseMove: boolean;
+    if (anyCustomPos) {
+      const distMove = Math.hypot(localX - moveHome.x, localY - moveHome.y);
+      const distAim = Math.hypot(localX - aimHome.x, localY - aimHome.y);
+      if (this.joyPointerId !== null && this.aimJoyPointerId === null) {
+        chooseMove = false;
+      } else if (this.aimJoyPointerId !== null && this.joyPointerId === null) {
+        chooseMove = true;
+      } else {
+        chooseMove = distMove <= distAim;
+      }
+    } else {
+      chooseMove = localX < this.viewWidth * 0.5;
+    }
+
+    const minJoyY = Math.min(110, Math.max(54, this.viewHeight * 0.14));
+    if (chooseMove) {
       if (this.joyPointerId !== null) return;
-      const clampedX = Math.max(58, Math.min(this.viewWidth * 0.46, localX));
+      const padMargin = Math.max(46, Math.round(52 * moveHome.scale));
+      const maxJoyY = Math.max(minJoyY + 20, this.viewHeight - padMargin);
+      const clampedX = anyCustomPos
+        ? Math.max(padMargin, Math.min(this.viewWidth - padMargin, localX))
+        : Math.max(padMargin, Math.min(this.viewWidth * 0.46, localX));
       const clampedY = Math.max(minJoyY, Math.min(maxJoyY, localY));
       this.joyPointerId = e.pointerId;
       this.joyOriginX = clampedX;
@@ -4351,7 +4747,11 @@ export class DungeonWaveEngine {
       this.joyVecY = 0;
     } else {
       if (this.aimJoyPointerId !== null) return;
-      const clampedX = Math.max(this.viewWidth * 0.54, Math.min(this.viewWidth - 58, localX));
+      const padMargin = Math.max(46, Math.round(52 * aimHome.scale));
+      const maxJoyY = Math.max(minJoyY + 20, this.viewHeight - padMargin);
+      const clampedX = anyCustomPos
+        ? Math.max(padMargin, Math.min(this.viewWidth - padMargin, localX))
+        : Math.max(this.viewWidth * 0.54, Math.min(this.viewWidth - padMargin, localX));
       const clampedY = Math.max(minJoyY, Math.min(maxJoyY, localY));
       this.aimJoyPointerId = e.pointerId;
       this.aimJoyOriginX = clampedX;
@@ -4391,12 +4791,14 @@ export class DungeonWaveEngine {
 
     // Left Movement Joystick drag
     if (this.joyPointerId !== null && e.pointerId === this.joyPointerId) {
+      const moveScale = this.controlsLayout.moveJoystick.scale;
       const dx = x - this.joyOriginX;
       const dy = y - this.joyOriginY;
       const dist = Math.hypot(dx, dy);
-      const maxRadius = 54;
+      const maxRadius = 54 * moveScale;
+      const deadzone = 6 * moveScale;
 
-      if (dist > 6) {
+      if (dist > deadzone) {
         const clamped = Math.min(dist, maxRadius);
         this.joyCurrX = this.joyOriginX + (dx / dist) * clamped;
         this.joyCurrY = this.joyOriginY + (dy / dist) * clamped;
@@ -4414,12 +4816,14 @@ export class DungeonWaveEngine {
 
     // Right Attack / Aim Joystick drag
     if (this.aimJoyPointerId !== null && e.pointerId === this.aimJoyPointerId) {
+      const aimScale = this.controlsLayout.aimJoystick.scale;
       const dx = x - this.aimJoyOriginX;
       const dy = y - this.aimJoyOriginY;
       const dist = Math.hypot(dx, dy);
-      const maxRadius = 54;
+      const maxRadius = 54 * aimScale;
+      const deadzone = 7 * aimScale;
 
-      if (dist > 7) {
+      if (dist > deadzone) {
         const clamped = Math.min(dist, maxRadius);
         this.aimJoyCurrX = this.aimJoyOriginX + (dx / dist) * clamped;
         this.aimJoyCurrY = this.aimJoyOriginY + (dy / dist) * clamped;
@@ -4474,6 +4878,19 @@ export class DungeonWaveEngine {
 
     this.ambientTime += dt;
 
+    if (this.state !== 'PAUSED' && this.state !== 'GAME_OVER') {
+      this.globalEnv.update(
+        dt,
+        this.getCurrentVisualZoneName(),
+        this.camX,
+        this.camY,
+        this.viewWidth,
+        this.viewHeight,
+        this.reducedMotion
+      );
+      this.updateLevelUpLightFlash(dt);
+    }
+
     if (this.state !== 'PLAYING') {
       // Keep live PvP network sync ticking even if a player opens the Pause menu so Round 1 never stalls
       if (this.state === 'PAUSED' && this.gameMode === 'pvp' && this.coopRoom) {
@@ -4488,6 +4905,12 @@ export class DungeonWaveEngine {
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.hurtInvuln > 0) this.hurtInvuln = Math.max(0, this.hurtInvuln - dt);
     if (this.playerHitFlash > 0) this.playerHitFlash = Math.max(0, this.playerHitFlash - dt);
+    if (this.playerDamageFlashTimer > 0) {
+      this.playerDamageFlashTimer = Math.max(0, this.playerDamageFlashTimer - dt);
+      if (this.playerDamageFlashTimer === 0) {
+        this.playerDamageFlashIntensity = 0;
+      }
+    }
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.meleeLungeTimer > 0) this.meleeLungeTimer = Math.max(0, this.meleeLungeTimer - dt);
     if (this.sandileFlurry.length > 0) {
@@ -4567,6 +4990,7 @@ export class DungeonWaveEngine {
           if (armorRes.remaining > 0) {
             this.hp = Math.max(0, this.hp - armorRes.remaining);
             this.addDamageNumber(this.px, this.py - 30, `-${armorRes.remaining} BRN`, '#FB923C', 0.96);
+            this.triggerDamageScreenFeedback(armorRes.remaining, false, true);
           } else {
             this.addDamageNumber(this.px, this.py - 30, `-${armorRes.absorbed} ARMADURA`, '#CBD5E1', 0.92);
           }
@@ -4581,6 +5005,133 @@ export class DungeonWaveEngine {
         this.playerBurnDps = 4;
         this.emitHud(true);
       }
+    }
+
+    if (this.playerStatusImmunityCooldown > 0) {
+      this.playerStatusImmunityCooldown = Math.max(0, this.playerStatusImmunityCooldown - dt);
+    }
+
+    const hasAnyOtherStatus =
+      this.playerPoisonTimer > 0 ||
+      this.playerParalyzeTimer > 0 ||
+      this.playerSleepTimer > 0 ||
+      this.playerFreezeTimer > 0 ||
+      this.playerConfuseTimer > 0;
+    if (hasAnyOtherStatus) {
+      this.playerStatusVfxAccum += dt;
+    } else {
+      this.playerStatusVfxAccum = 0;
+    }
+
+    // Player Poison (PSN) status DoT & violet toxic bubbles
+    if (this.playerPoisonTimer > 0) {
+      this.playerPoisonTimer = Math.max(0, this.playerPoisonTimer - dt);
+      this.playerPoisonTickAccum += dt;
+
+      if (!this.reducedMotion && this.playerStatusVfxAccum >= 0.22) {
+        this.pushParticle({
+          x: this.px + (Math.random() - 0.5) * 20,
+          y: this.py + (Math.random() - 0.3) * 14,
+          vx: (Math.random() - 0.5) * 16,
+          vy: -26 - Math.random() * 18,
+          gravity: -10,
+          size: 4 + Math.random() * 2,
+          life: 0.34 + Math.random() * 0.16,
+          maxLife: 0.5,
+          color: '#C084FC',
+          shape: 'bubble',
+        });
+      }
+
+      if (this.playerPoisonTickAccum >= 0.95) {
+        this.playerPoisonTickAccum -= 0.95;
+        if (!this.isPlayerShadowDiving() && !this.isPlayerSwooping() && this.hp > 0) {
+          const psnTick = Math.max(2, Math.round(this.playerPoisonDps));
+          const armorRes = this.absorbDamageWithArmor(psnTick);
+          if (armorRes.remaining > 0) {
+            this.hp = Math.max(0, this.hp - armorRes.remaining);
+            this.addDamageNumber(this.px, this.py - 32, `-${armorRes.remaining} PSN`, '#D8B4FE', 0.96);
+            this.triggerDamageScreenFeedback(armorRes.remaining, false, true);
+          } else {
+            this.addDamageNumber(this.px, this.py - 32, `-${armorRes.absorbed} ARMADURA`, '#CBD5E1', 0.92);
+          }
+          this.playerHitFlash = Math.max(this.playerHitFlash, 0.1);
+          this.spawnStatusBurst(this.px, this.py, 'psn', 3);
+          this.emitHud(true);
+        }
+      }
+
+      if (this.playerPoisonTimer <= 0) {
+        this.playerPoisonTickAccum = 0;
+        this.playerPoisonDps = 3.5;
+        this.emitHud(true);
+      }
+    }
+
+    // Player Paralysis (PAR) slow + periodic brief static jolt
+    if (this.playerParalyzeStunTimer > 0) {
+      this.playerParalyzeStunTimer = Math.max(0, this.playerParalyzeStunTimer - dt);
+    }
+    if (this.playerParalyzeTimer > 0) {
+      this.playerParalyzeTimer = Math.max(0, this.playerParalyzeTimer - dt);
+      this.playerParalyzeJoltCooldown -= dt;
+      if (this.playerParalyzeJoltCooldown <= 0 && this.playerParalyzeTimer > 0.35) {
+        this.playerParalyzeJoltCooldown = 1.35;
+        this.playerParalyzeStunTimer = Math.max(this.playerParalyzeStunTimer, 0.16);
+        this.spawnStatusBurst(this.px, this.py, 'par', 4);
+      }
+      if (!this.reducedMotion && this.playerStatusVfxAccum >= 0.22) {
+        this.pushParticle({
+          x: this.px + (Math.random() - 0.5) * 24,
+          y: this.py + (Math.random() - 0.5) * 20,
+          vx: (Math.random() - 0.5) * 32,
+          vy: (Math.random() - 0.5) * 28,
+          gravity: 0,
+          size: 4.5,
+          life: 0.22,
+          maxLife: 0.22,
+          color: '#FEF08A',
+          shape: 'zap',
+        });
+      }
+      if (this.playerParalyzeTimer <= 0) {
+        this.playerParalyzeStunTimer = 0;
+        this.playerStatusImmunityCooldown = Math.max(this.playerStatusImmunityCooldown, 1.4);
+        this.emitHud(true);
+      }
+    }
+
+    // Player Sleep (SLP)
+    if (this.playerSleepTimer > 0) {
+      this.playerSleepTimer = Math.max(0, this.playerSleepTimer - dt);
+      if (this.playerSleepTimer <= 0) {
+        this.playerStatusImmunityCooldown = Math.max(this.playerStatusImmunityCooldown, 2.0);
+        this.addDamageNumber(this.px, this.py - 36, 'ACORDOU!', '#C7D2FE', 0.96);
+        this.emitHud(true);
+      }
+    }
+
+    // Player Freeze (FRZ)
+    if (this.playerFreezeTimer > 0) {
+      this.playerFreezeTimer = Math.max(0, this.playerFreezeTimer - dt);
+      if (this.playerFreezeTimer <= 0) {
+        this.playerStatusImmunityCooldown = Math.max(this.playerStatusImmunityCooldown, 1.8);
+        this.spawnStatusBurst(this.px, this.py, 'frz', 5);
+        this.emitHud(true);
+      }
+    }
+
+    // Player Confusion (CNF)
+    if (this.playerConfuseTimer > 0) {
+      this.playerConfuseTimer = Math.max(0, this.playerConfuseTimer - dt);
+      if (this.playerConfuseTimer <= 0) {
+        this.playerStatusImmunityCooldown = Math.max(this.playerStatusImmunityCooldown, 1.5);
+        this.emitHud(true);
+      }
+    }
+
+    if (this.playerStatusVfxAccum >= 0.22) {
+      this.playerStatusVfxAccum = 0;
     }
 
     // Player movement
@@ -4865,7 +5416,8 @@ export class DungeonWaveEngine {
       }
     }
 
-    const isImmobilized = this.caterpieCocoonTimer > 0 || this.snorlaxSleepTimer > 0;
+    const isImmobilized =
+      this.caterpieCocoonTimer > 0 || this.snorlaxSleepTimer > 0 || this.playerSleepTimer > 0;
     if (
       this.isPlayerSwooping() ||
       this.isPlayerZoruaDashing() ||
@@ -4881,17 +5433,65 @@ export class DungeonWaveEngine {
       this.px += this.dashVx * dt;
       this.py += this.dashVy * dt;
       this.dashGhosts.push({ x: this.px, y: this.py, dirRow: this.dirRow, alpha: 0.65 });
+      this.dashTrailAccum += dt;
+      const dashStep = this.reducedMotion ? 0.065 : 0.036;
+      if (this.dashTrailAccum >= dashStep) {
+        this.dashTrailAccum = 0;
+        this.spawnDashTrailParticle(this.px, this.py, this.dashVx, this.dashVy);
+      }
       this.walkAnimTime += dt * 2.2;
     } else if (moveMag > 0.08 && !this.pvpEliminated && !this.isPvpIntermission()) {
+      let effMoveX = moveX;
+      let effMoveY = moveY;
+      if (this.playerConfuseTimer > 0) {
+        const sway = Math.sin(this.ambientTime * 5.8) * 0.44;
+        const cs = Math.cos(sway);
+        const sn = Math.sin(sway);
+        effMoveX = moveX * cs - moveY * sn;
+        effMoveY = moveX * sn + moveY * cs;
+      }
       const speed = this.getMoveSpeed() * (this.coopDowned ? 0.25 : 1);
-      this.px += moveX * speed * dt;
-      this.py += moveY * speed * dt;
-      this.facingX = moveX;
-      this.facingY = moveY;
-      this.dirRow = spriteCollab.directionFromVector(moveX, moveY);
+      this.px += effMoveX * speed * dt;
+      this.py += effMoveY * speed * dt;
+      this.facingX = effMoveX;
+      this.facingY = effMoveY;
+      this.dirRow = spriteCollab.directionFromVector(effMoveX, effMoveY);
       this.walkAnimTime += dt * (this.coopDowned ? 0.35 : 0.9 + moveMag * 0.45);
+      if (!this.coopDowned && this.garchompBurrowTimer <= 0) {
+        this.walkDustAccum += dt * (0.72 + moveMag * 0.58);
+        const dustInterval = this.reducedMotion ? 0.26 : 0.145;
+        if (this.walkDustAccum >= dustInterval) {
+          this.walkDustAccum = 0;
+          this.spawnFootstepDust(this.px, this.py + 12, effMoveX, effMoveY, 1.0);
+        }
+      }
     } else {
+      this.walkDustAccum = 0.08;
       this.walkAnimTime += dt * 0.35;
+    }
+
+    // Subtle heavy footsteps for marching bosses in the dungeon
+    this.bossDustAccum += dt;
+    if (this.bossDustAccum >= (this.reducedMotion ? 0.46 : 0.26)) {
+      this.bossDustAccum = 0;
+      if (this.particles.length < MAX_PARTICLES * 0.68) {
+        for (let i = 0; i < this.enemies.length; i++) {
+          const b = this.enemies[i];
+          if (!b.archetype.isBoss || b.hp <= 0 || b.pvpPlayerId) continue;
+          if (Math.hypot(b.x - this.px, b.y - this.py) > 540) continue;
+          const bdx = this.px - b.x;
+          const bdy = this.py - b.y;
+          const bLen = Math.hypot(bdx, bdy) || 1;
+          this.spawnFootstepDust(
+            b.x,
+            b.y + b.archetype.radius * 0.65,
+            bdx / bLen,
+            bdy / bLen,
+            b.archetype.isMegaBoss ? 1.55 : 1.28
+          );
+          break;
+        }
+      }
     }
 
     if (
@@ -4910,6 +5510,10 @@ export class DungeonWaveEngine {
     const clampedPlayer = this.clampToPlayableBounds(this.px, this.py, 34);
     this.px = clampedPlayer.x;
     this.py = clampedPlayer.y;
+
+    if (this.gameMode === 'story') {
+      this.updateStoryTerrainInteractions(dt);
+    }
 
     this.camX += (this.px - this.camX) * Math.min(1, dt * 8);
     this.camY += (this.py - this.camY) * Math.min(1, dt * 8);
@@ -5000,7 +5604,7 @@ export class DungeonWaveEngine {
         if (!this.coopDowned) {
           this.coopDowned = true;
           this.coopReviveProgress = 0;
-          this.playerBurnTimer = 0;
+          this.clearPlayerStatuses();
           this.spawnRing(this.px, this.py, '#FB7185', 46);
           this.addDamageNumber(this.px, this.py - 34, 'CAÍDO! Aguarde resgate!', '#FB7185', 1.18);
           this.emitHud(true);
@@ -5017,10 +5621,35 @@ export class DungeonWaveEngine {
       }
     }
 
+    if (this.gameMode === 'skill_tree') {
+      if (this.skillTreeSpeedSurgeTimer > 0) {
+        this.skillTreeSpeedSurgeTimer = Math.max(0, this.skillTreeSpeedSurgeTimer - dt);
+      }
+      if (this.skillTreeBonuses.barrierRatio > 0 && this.hp > 0) {
+        this.skillTreeBarrierCooldown -= dt;
+        if (this.skillTreeBarrierCooldown <= 0) {
+          this.skillTreeBarrierCooldown = 18;
+          const targetArmor = Math.max(
+            12,
+            Math.round(this.maxHp * this.skillTreeBonuses.barrierRatio)
+          );
+          if (this.playerArmorHp < targetArmor) {
+            this.playerArmorMaxHp = Math.max(this.playerArmorMaxHp, targetArmor);
+            this.playerArmorHp = targetArmor;
+            this.spawnRing(this.px, this.py, '#34D399', 46);
+            this.addDamageNumber(this.px, this.py - 34, `+${targetArmor} BARREIRA!`, '#34D399', 1.05);
+            soundEngine.playHealBerry();
+            this.emitHud(true);
+          }
+        }
+      }
+    }
+
+    const maxDungeonWave = this.getCurrentModeMaxWave();
     if (
-      this.gameMode === 'dungeon' &&
-      this.wave >= MAX_GAME_WAVE &&
-      this.bossSpawnedForWave >= MAX_GAME_WAVE &&
+      (this.gameMode === 'dungeon' || this.gameMode === 'skill_tree') &&
+      this.wave >= maxDungeonWave &&
+      this.bossSpawnedForWave >= maxDungeonWave &&
       !this.enemies.some((e) => e.archetype.isBoss && e.hp > 0)
     ) {
       this.pendingBossRewards.length = 0;
@@ -5033,8 +5662,16 @@ export class DungeonWaveEngine {
       return;
     }
 
+    if (this.state === 'PLAYING' && this.pendingSkillTreeOpenReason !== null) {
+      const reason = this.pendingSkillTreeOpenReason;
+      this.pendingSkillTreeOpenReason = null;
+      this.openSkillTree(reason);
+      return;
+    }
+
     this.hudEmitAccum += dt;
-    const hudInterval = this.gameMode === 'dungeon' ? 0.095 : 0.055;
+    const hudInterval =
+      this.gameMode === 'dungeon' || this.gameMode === 'skill_tree' ? 0.095 : 0.055;
     if (this.hudEmitAccum >= hudInterval) {
       this.hudEmitAccum = 0;
       this.emitHud(false);
@@ -5262,47 +5899,68 @@ export class DungeonWaveEngine {
     }
 
     const megaBossActive = this.hasActiveMegaBoss();
+    const maxModeWave = this.getCurrentModeMaxWave();
 
     if (
-      this.wave >= MAX_GAME_WAVE &&
-      this.bossSpawnedForWave >= MAX_GAME_WAVE &&
+      this.wave >= maxModeWave &&
+      this.bossSpawnedForWave >= maxModeWave &&
       !this.enemies.some((e) => e.archetype.isBoss && e.hp > 0)
     ) {
       this.finishRun('victory');
       return;
     }
 
-    // Pause wave timer while a Mega Boss showdown is underway (and cap Dungeon at MAX_GAME_WAVE = 150)
-    if (!megaBossActive && this.wave < MAX_GAME_WAVE) {
-      this.waveTimer += dt;
-      if (this.waveTimer >= WAVE_DURATION_SEC) {
-        this.waveTimer -= WAVE_DURATION_SEC;
-        this.wave++;
-        const zone = getZoneForWave(this.wave);
-
-        if (this.wave % 3 === 0 && this.bossSpawnedForWave !== this.wave) {
-          this.bossSpawnedForWave = this.wave;
-          const isMegaWave = this.wave % 30 === 0;
-          if (isMegaWave) {
-            this.waveTimer = 0;
-            this.clearAllEnemiesForMegaBoss();
-          }
-          const bosses = this.spawnBossesForWave(this.wave);
-          const names = bosses.map((b) => b.archetype.name);
-          const bannerTitle =
-            names.length > 1
-              ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
-              : names[0];
-          this.callbacks.onWaveBanner(this.wave, zone.name, bannerTitle, isMegaWave);
-        } else {
-          this.callbacks.onWaveBanner(this.wave, zone.name);
-        }
-        this.emitHud(true);
+    // Advance active Dungeon wave fade-out / fade-in screen transition smoothly
+    if (this.waveTransition) {
+      const wt = this.waveTransition;
+      wt.timer += dt;
+      if (wt.phase === 'fade_out' && wt.timer >= wt.fadeOutDur) {
+        this.commitDungeonWaveAdvance(wt.targetWave, maxModeWave, wt.zoneChanged);
+        wt.phase = 'fade_in';
+        wt.timer = 0;
+      } else if (wt.phase === 'fade_in' && wt.timer >= wt.fadeInDur) {
+        this.waveTransition = null;
       }
     }
 
-    // Do not spawn any regular enemies while a Mega Boss owns the arena
-    if (this.hasActiveMegaBoss()) {
+    // Pause wave timer while a Mega Boss showdown or wave transition fade-out is underway (cap at MAX_DUNGEON_WAVE = 250)
+    if (
+      !megaBossActive &&
+      this.wave < maxModeWave &&
+      this.waveTransition?.phase !== 'fade_out'
+    ) {
+      this.waveTimer += dt;
+      if (this.waveTimer >= WAVE_DURATION_SEC) {
+        const nextWave = Math.min(maxModeWave, this.wave + 1);
+        const currZone = getZoneForWave(this.wave);
+        const nextZone = getZoneForWave(nextWave);
+        const zoneChanged = currZone.name !== nextZone.name;
+        const isFinalWave = nextWave === maxModeWave;
+        const isMegaWave = (nextWave > 0 && nextWave % 30 === 0) || isFinalWave;
+
+        this.waveTimer = WAVE_DURATION_SEC;
+        this.waveTransition = {
+          phase: 'fade_out',
+          timer: 0,
+          fadeOutDur: this.reducedMotion ? 0.16 : zoneChanged || isMegaWave ? 0.36 : 0.24,
+          fadeInDur: this.reducedMotion ? 0.2 : zoneChanged || isMegaWave ? 0.48 : 0.32,
+          peakAlpha: this.reducedMotion
+            ? zoneChanged
+              ? 0.56
+              : 0.34
+            : zoneChanged || isMegaWave
+              ? 0.94
+              : 0.58,
+          targetWave: nextWave,
+          zoneChanged,
+          groutColor: nextZone.grout,
+          accentColor: nextZone.accent,
+        };
+      }
+    }
+
+    // Do not spawn any regular enemies while a Mega Boss owns the arena or during fade-out
+    if (this.hasActiveMegaBoss() || this.waveTransition?.phase === 'fade_out') {
       return;
     }
 
@@ -5319,6 +5977,39 @@ export class DungeonWaveEngine {
         }
       }
     }
+  }
+
+  private commitDungeonWaveAdvance(
+    nextWave: number,
+    maxModeWave: number,
+    zoneChanged: boolean
+  ): void {
+    this.waveTimer = 0;
+    this.wave = nextWave;
+    const zone = getZoneForWave(this.wave);
+    const isFinalWave = this.wave === maxModeWave;
+
+    // Brief grace invulnerability at the peak of the fade so wave transitions are always fair
+    this.hurtInvuln = Math.max(this.hurtInvuln, zoneChanged ? 0.85 : 0.45);
+
+    if ((this.wave % 3 === 0 || isFinalWave) && this.bossSpawnedForWave !== this.wave) {
+      this.bossSpawnedForWave = this.wave;
+      const isMegaWave = (this.wave > 0 && this.wave % 30 === 0) || isFinalWave;
+      if (isMegaWave) {
+        this.waveTimer = 0;
+        this.clearAllEnemiesForMegaBoss();
+      }
+      const bosses = this.spawnBossesForWave(this.wave);
+      const names = bosses.map((b) => b.archetype.name);
+      const bannerTitle =
+        names.length > 1
+          ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
+          : names[0];
+      this.callbacks.onWaveBanner(this.wave, zone.name, bannerTitle, isMegaWave);
+    } else {
+      this.callbacks.onWaveBanner(this.wave, zone.name);
+    }
+    this.emitHud(true);
   }
 
   private updateStoryDirector(dt: number): void {
@@ -5483,6 +6174,537 @@ export class DungeonWaveEngine {
     }
   }
 
+  private updateStoryTerrainInteractions(dt: number): void {
+    const chapter = this.getStoryChapter();
+    if (this.storyTerrainCalloutCooldown > 0) {
+      this.storyTerrainCalloutCooldown = Math.max(0, this.storyTerrainCalloutCooldown - dt);
+    }
+
+    const playerType = this.getEffectiveStarter().pokemonType;
+    const sample = sampleStoryTerrainAt(
+      chapter.mapName,
+      this.px,
+      this.py,
+      this.ambientTime,
+      this.reducedMotion
+    );
+    const prevEffect = this.activeStoryTerrainEffect;
+    const nextEffect = sample ? evaluateStoryTerrainInteraction(sample, playerType) : null;
+    this.activeStoryTerrainEffect = nextEffect;
+
+    const badgeChanged =
+      prevEffect?.terrain !== nextEffect?.terrain ||
+      prevEffect?.hudBadge !== nextEffect?.hudBadge;
+
+    if (badgeChanged) {
+      if (nextEffect) {
+        // Short 0.18s edge-graze grace before first hazard tick
+        this.storyTerrainTickAccum = 0.44;
+        this.storyTerrainVfxAccum = 0;
+        if (nextEffect.entryCallout && this.storyTerrainCalloutCooldown <= 0) {
+          const calloutColor =
+            nextEffect.hudTone === 'danger'
+              ? '#FCA5A5'
+              : nextEffect.hudTone === 'boost'
+                ? '#6EE7B7'
+                : nextEffect.hudTone === 'immune'
+                  ? '#7DD3FC'
+                  : '#CBD5E1';
+          this.addDamageNumber(
+            this.px,
+            this.py - 38,
+            nextEffect.entryCallout,
+            calloutColor,
+            nextEffect.outcome === 'hazard_super' ? 1.15 : 1.02
+          );
+          this.storyTerrainCalloutCooldown = 1.6;
+        }
+      } else {
+        this.storyTerrainTickAccum = 0;
+        this.storyTerrainVfxAccum = 0;
+      }
+      this.emitHud(true);
+    }
+
+    if (nextEffect && this.hp > 0) {
+      // Passive affinity regen & super charge when type matches terrain positively
+      if (nextEffect.healPctPerSec > 0 && this.hp < this.maxHp) {
+        this.hp = Math.min(this.maxHp, this.hp + this.maxHp * nextEffect.healPctPerSec * dt);
+      }
+      if (nextEffect.superChargePerSec > 0) {
+        this.addSuperCharge(nextEffect.superChargePerSec * dt);
+      }
+
+      // Ambient terrain-contact particles under the player's feet
+      this.storyTerrainVfxAccum += dt;
+      const vfxInterval = this.reducedMotion ? 0.34 : 0.16;
+      if (this.storyTerrainVfxAccum >= vfxInterval) {
+        this.storyTerrainVfxAccum = 0;
+        const isFireInWater = nextEffect.terrain === 'water' && playerType === 'fire';
+        this.pushParticle({
+          x: this.px + (Math.random() - 0.5) * 22,
+          y: this.py + 8 + (Math.random() - 0.5) * 10,
+          vx: (Math.random() - 0.5) * 26,
+          vy: isFireInWater ? -42 - Math.random() * 24 : -22 - Math.random() * 20,
+          gravity: nextEffect.particleShape === 'bubble' ? -12 : -8,
+          size: isFireInWater ? 5.5 + Math.random() * 3.5 : 3.5 + Math.random() * 2.5,
+          life: 0.32 + Math.random() * 0.18,
+          maxLife: 0.5,
+          color: isFireInWater ? '#F8FAFC' : nextEffect.particleColor,
+          shape: isFireInWater ? 'dust' : nextEffect.particleShape,
+        });
+      }
+
+      // Elemental terrain hazard damage ticks (dash/flight/dive allows skillful crossing)
+      const isInvulnerableToFloor =
+        this.dashActiveTimer > 0 ||
+        this.isPlayerShadowDiving() ||
+        this.isPlayerSwooping() ||
+        this.isPlayerZoruaDashing() ||
+        this.isPlayerGacha2Invulnerable() ||
+        this.salamenceFlightTimer > 0 ||
+        this.garchompBurrowTimer > 0 ||
+        this.giratinaVanishTimer > 0;
+
+      if (nextEffect.damagePct > 0 && !isInvulnerableToFloor) {
+        this.storyTerrainTickAccum += dt;
+        if (this.storyTerrainTickAccum >= 0.62) {
+          this.storyTerrainTickAccum -= 0.62;
+          const diffMult = this.getActiveDifficultyConfig().enemyDamageMult;
+          const rawDmg = Math.max(
+            nextEffect.minDamage,
+            Math.round(this.maxHp * nextEffect.damagePct * diffMult)
+          );
+          const armorRes = this.absorbDamageWithArmor(rawDmg);
+          const isSuper = nextEffect.outcome === 'hazard_super';
+          const isFireInWater = nextEffect.terrain === 'water' && playerType === 'fire';
+
+          if (armorRes.remaining > 0) {
+            this.hp = Math.max(0, this.hp - armorRes.remaining);
+            this.triggerDamageScreenFeedback(armorRes.remaining, isSuper, !isSuper);
+            const label = `${nextEffect.damagePrefix} -${armorRes.remaining}`.trim();
+            const txtColor = isSuper
+              ? '#FB7185'
+              : nextEffect.terrain === 'lava'
+                ? '#FB923C'
+                : nextEffect.terrain === 'water'
+                  ? '#7DD3FC'
+                  : nextEffect.terrain === 'thorns'
+                    ? '#BEF264'
+                    : nextEffect.accentColor;
+            this.addDamageNumber(
+              this.px,
+              this.py - 32,
+              label,
+              txtColor,
+              isSuper ? 1.18 : 1.04
+            );
+          } else {
+            this.addDamageNumber(
+              this.px,
+              this.py - 32,
+              `-${armorRes.absorbed} ARMADURA`,
+              '#CBD5E1',
+              0.96
+            );
+          }
+
+          this.playerHitFlash = Math.max(this.playerHitFlash, 0.18);
+          this.spawnTerrainHazardDamageVfx(
+            this.px,
+            this.py,
+            nextEffect.terrain,
+            isSuper,
+            isFireInWater,
+            1
+          );
+          soundEngine.playPlayerHurt();
+
+          if (
+            nextEffect.statusChance &&
+            this.hp > 0 &&
+            Math.random() < nextEffect.statusChance.chance
+          ) {
+            const st = nextEffect.statusChance.status;
+            if (st === 'brn') {
+              this.applyBurnToPlayer(3.2, Math.max(3, Math.round(rawDmg * 0.28)));
+            } else if (st === 'psn') {
+              this.applyPoisonToPlayer(3.8, Math.max(3, Math.round(rawDmg * 0.25)));
+            } else if (st === 'par') {
+              this.applyParalyzeToPlayer(2.6);
+            } else if (st === 'frz') {
+              this.applyFreezeToPlayer(0.95);
+            }
+          }
+          this.emitHud(true);
+        }
+      }
+    }
+
+    // Story Mode enemies also react to environmental scenario hazards (water, lava, thorns, acid, etc.)
+    this.storyTerrainEnemyTickAccum += dt;
+    if (this.storyTerrainEnemyTickAccum >= 0.85) {
+      this.storyTerrainEnemyTickAccum -= 0.85;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (e.hp <= 0) continue;
+        const eSample = sampleStoryTerrainAt(
+          chapter.mapName,
+          e.x,
+          e.y,
+          this.ambientTime,
+          this.reducedMotion
+        );
+        if (!eSample) continue;
+        const eEff = evaluateStoryTerrainInteraction(eSample, e.archetype.pokemonType);
+        if (eEff.damagePct <= 0) continue;
+
+        const bossScale = e.archetype.isBoss ? 0.35 : 0.52;
+        const hazardDmg = Math.max(
+          eEff.minDamage > 0 ? Math.round(eEff.minDamage * 0.7) : 4,
+          Math.round(e.maxHp * eEff.damagePct * bossScale)
+        );
+        const isSuper = eEff.outcome === 'hazard_super';
+        const isFireInWater = eEff.terrain === 'water' && e.archetype.pokemonType === 'fire';
+        this.damageEnemy(
+          e,
+          hazardDmg,
+          eEff.accentColor,
+          0,
+          0,
+          false,
+          false,
+          false,
+          undefined
+        );
+        this.spawnTerrainHazardDamageVfx(
+          e.x,
+          e.y,
+          eEff.terrain,
+          isSuper,
+          isFireInWater,
+          e.archetype.isBoss ? 1.15 : 0.82
+        );
+      }
+    }
+  }
+
+  /**
+   * Spawns high-clarity elemental particle bursts when any Pokémon takes damage
+   * from touching a scenario hazard (water, lava, thorns, crystals, ice, acid, electricity, etc.).
+   */
+  private spawnTerrainHazardDamageVfx(
+    x: number,
+    y: number,
+    terrain: StoryTerrainKind,
+    isSuper: boolean,
+    isFireInWater = false,
+    scale = 1
+  ): void {
+    const mult = (this.reducedMotion ? 0.5 : 1) * scale;
+    const burstScale = isSuper ? 1.3 : 1.0;
+
+    if (terrain === 'water') {
+      // Expanding concentric turquoise water splash ring
+      this.spawnRing(x, y + 6, '#38BDF8', (isSuper ? 56 : 44) * scale);
+      if (isFireInWater) {
+        this.spawnRing(x, y + 4, '#F8FAFC', 36 * scale);
+      }
+      // Arching turquoise & sky-blue water splash droplets
+      const dropCount = Math.max(5, Math.round(11 * mult * burstScale));
+      for (let i = 0; i < dropCount; i++) {
+        const a = -Math.PI * 0.92 + Math.random() * Math.PI * 0.84;
+        const spd = (75 + Math.random() * 115) * scale;
+        const life = 0.36 + Math.random() * 0.22;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 14,
+            y: y + 6 + (Math.random() - 0.5) * 6,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 30,
+            gravity: 310,
+            drag: 1.4,
+            size: (3.2 + Math.random() * 3.0) * scale,
+            life,
+            maxLife: life,
+            color: i % 3 === 0 ? '#E0F2FE' : i % 2 === 0 ? '#22D3EE' : '#38BDF8',
+            shape: 'bubble',
+          },
+          true
+        );
+      }
+      // Billowing white steam puffs (especially dramatic for Fire Pokémon sizzling in water!)
+      const steamCount = Math.max(3, Math.round((isFireInWater ? 9 : 4) * mult));
+      for (let i = 0; i < steamCount; i++) {
+        const life = 0.44 + Math.random() * 0.28;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 20,
+            y: y + 2 + (Math.random() - 0.5) * 10,
+            vx: (Math.random() - 0.5) * 34,
+            vy: -(44 + Math.random() * 48) * scale,
+            gravity: -28,
+            drag: 2.2,
+            size: (6.5 + Math.random() * 5.0) * scale,
+            growRate: 10,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? '#F8FAFC' : '#BAE6FD',
+            shape: 'dust',
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    if (terrain === 'lava') {
+      // Scorching molten shock ring + white-hot inner flash ring
+      this.spawnRing(x, y + 5, '#F97316', (isSuper ? 60 : 48) * scale);
+      this.spawnRing(x, y + 5, '#FEF08A', 30 * scale);
+      // Rising tongues of flame
+      const flameCount = Math.max(4, Math.round(9 * mult * burstScale));
+      for (let i = 0; i < flameCount; i++) {
+        const life = 0.34 + Math.random() * 0.24;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 22,
+            y: y + 6 + (Math.random() - 0.5) * 10,
+            vx: (Math.random() - 0.5) * 58,
+            vy: -(55 + Math.random() * 72) * scale,
+            gravity: -35,
+            drag: 1.8,
+            size: (5.2 + Math.random() * 4.2) * scale,
+            life,
+            maxLife: life,
+            color: i % 3 === 0 ? '#FEF08A' : i % 2 === 0 ? '#FB923C' : '#EF4444',
+            shape: 'flame',
+          },
+          true
+        );
+      }
+      // Blazing molten ember spark streaks bursting outward
+      const emberCount = Math.max(4, Math.round(9 * mult * burstScale));
+      for (let i = 0; i < emberCount; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (105 + Math.random() * 140) * scale;
+        const life = 0.28 + Math.random() * 0.22;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 12,
+            y: y + 2,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 36,
+            gravity: 210,
+            drag: 2.1,
+            size: (2.8 + Math.random() * 2.2) * scale,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? '#FDE047' : '#F97316',
+            shape: 'spark_streak',
+          },
+          true
+        );
+      }
+      // Dark volcanic smoke / ash puffs
+      const smokeCount = Math.max(2, Math.round(4 * mult));
+      for (let i = 0; i < smokeCount; i++) {
+        const life = 0.48 + Math.random() * 0.26;
+        this.pushParticle({
+          x: x + (Math.random() - 0.5) * 18,
+          y: y - 2,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -(32 + Math.random() * 30),
+          gravity: -18,
+          size: (6 + Math.random() * 4) * scale,
+          growRate: 9,
+          life,
+          maxLife: life,
+          color: '#57372B',
+          shape: 'dust',
+        });
+      }
+      return;
+    }
+
+    if (terrain === 'thorns') {
+      // Sharp crimson-lime prickle shock ring
+      this.spawnRing(x, y + 4, '#FB7185', (isSuper ? 54 : 42) * scale);
+      this.spawnRing(x, y + 4, '#84CC16', 28 * scale);
+      // Flying jagged thorn splinters & snapped vine chips
+      const shardCount = Math.max(5, Math.round(10 * mult * burstScale));
+      for (let i = 0; i < shardCount; i++) {
+        const a = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+        const spd = (95 + Math.random() * 130) * scale;
+        const life = 0.34 + Math.random() * 0.22;
+        this.pushParticle(
+          {
+            x: x + Math.cos(a) * 6,
+            y: y + Math.sin(a) * 6,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 28,
+            gravity: 260,
+            drag: 2.0,
+            angle: a,
+            spin: (Math.random() - 0.5) * 14,
+            size: (4.4 + Math.random() * 3.0) * scale,
+            life,
+            maxLife: life,
+            color: i % 3 === 0 ? '#FB7185' : i % 2 === 0 ? '#84CC16' : '#22C55E',
+            outline: '#14532D',
+            shape: 'shard',
+          },
+          true
+        );
+      }
+      // Crisp thorn-prick impact streaks
+      const streakCount = Math.max(3, Math.round(6 * mult * burstScale));
+      for (let i = 0; i < streakCount; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (120 + Math.random() * 110) * scale;
+        const life = 0.2 + Math.random() * 0.14;
+        this.pushParticle(
+          {
+            x,
+            y,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            drag: 3.2,
+            size: (2.6 + Math.random() * 1.8) * scale,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? '#FDA4AF' : '#FEF08A',
+            shape: 'spark_streak',
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    if (terrain === 'ice' || terrain === 'crystal') {
+      const primary = terrain === 'ice' ? '#7DD3FC' : '#38BDF8';
+      const secondary = terrain === 'ice' ? '#FFFFFF' : '#E879F9';
+      this.spawnRing(x, y + 4, primary, (isSuper ? 54 : 42) * scale);
+      const count = Math.max(5, Math.round(10 * mult * burstScale));
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+        const spd = (88 + Math.random() * 120) * scale;
+        const life = 0.34 + Math.random() * 0.22;
+        this.pushParticle(
+          {
+            x: x + Math.cos(a) * 5,
+            y: y + Math.sin(a) * 5,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 20,
+            gravity: 190,
+            angle: a,
+            spin: (Math.random() - 0.5) * 12,
+            size: (4.2 + Math.random() * 3.0) * scale,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? primary : secondary,
+            shape: i % 3 === 0 ? 'shard' : 'ice_shard',
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    if (terrain === 'poison') {
+      this.spawnRing(x, y + 5, '#A3E635', (isSuper ? 54 : 44) * scale);
+      const count = Math.max(5, Math.round(11 * mult * burstScale));
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (42 + Math.random() * 75) * scale;
+        const life = 0.38 + Math.random() * 0.26;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 18,
+            y: y + 6 + (Math.random() - 0.5) * 8,
+            vx: Math.cos(a) * spd,
+            vy: -(38 + Math.random() * 54) * scale,
+            gravity: -16,
+            size: (4.2 + Math.random() * 3.4) * scale,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? '#A3E635' : '#C084FC',
+            shape: 'bubble',
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    if (terrain === 'electric') {
+      this.spawnRing(x, y + 4, '#FACC15', (isSuper ? 56 : 44) * scale);
+      const count = Math.max(5, Math.round(10 * mult * burstScale));
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (105 + Math.random() * 140) * scale;
+        const life = 0.22 + Math.random() * 0.16;
+        this.pushParticle(
+          {
+            x: x + (Math.random() - 0.5) * 14,
+            y: y + (Math.random() - 0.5) * 14,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            drag: 3.4,
+            size: (4.2 + Math.random() * 2.6) * scale,
+            life,
+            maxLife: life,
+            color: i % 3 === 0 ? '#38BDF8' : '#FEF08A',
+            shape: i % 2 === 0 ? 'zap' : 'spark_streak',
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    // Spore, sand, ghost, wind, dragon, psychic hazards
+    const colorMap: Record<StoryTerrainKind, [string, string]> = {
+      water: ['#38BDF8', '#E0F2FE'],
+      lava: ['#F97316', '#FEF08A'],
+      thorns: ['#84CC16', '#FB7185'],
+      ice: ['#7DD3FC', '#FFFFFF'],
+      crystal: ['#38BDF8', '#E879F9'],
+      poison: ['#A3E635', '#C084FC'],
+      electric: ['#FACC15', '#38BDF8'],
+      spore: ['#F472B6', '#2DD4BF'],
+      sand: ['#F59E0B', '#FDE68A'],
+      ghost: ['#C084FC', '#818CF8'],
+      wind: ['#7DD3FC', '#FFFFFF'],
+      dragon: ['#A78BFA', '#FBBF24'],
+      psychic: ['#E879F9', '#FDE047'],
+    };
+    const [c1, c2] = colorMap[terrain];
+    this.spawnRing(x, y + 4, c1, (isSuper ? 52 : 40) * scale);
+    const count = Math.max(4, Math.round(9 * mult * burstScale));
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const spd = (75 + Math.random() * 110) * scale;
+      const life = 0.34 + Math.random() * 0.22;
+      this.pushParticle(
+        {
+          x: x + (Math.random() - 0.5) * 14,
+          y: y + (Math.random() - 0.5) * 12,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 18,
+          drag: 2.2,
+          size: (4.0 + Math.random() * 2.8) * scale,
+          life,
+          maxLife: life,
+          color: i % 2 === 0 ? c1 : c2,
+          shape: terrain === 'sand' || terrain === 'wind' ? 'dust' : 'star',
+        },
+        true
+      );
+    }
+  }
+
   private spawnStoryEnemy(initialRing: boolean): void {
     const chapter = this.getStoryChapter();
     const poolIds =
@@ -5524,7 +6746,10 @@ export class DungeonWaveEngine {
     }
 
     const hpScale = 0.85 + this.storyChapterIndex * 0.16;
-    const maxHp = Math.round(archetype.baseHp * hpScale);
+    const maxHp = Math.max(
+      1,
+      Math.round(archetype.baseHp * hpScale * this.getActiveDifficultyConfig().enemyHpMult)
+    );
     this.encounteredDex.add(archetype.dexId);
     spriteCollab.getSheet(archetype.dexId, Boolean(archetype.isShiny), archetype.pokeApiSpriteId);
     this.enemies.push({
@@ -5585,7 +6810,12 @@ export class DungeonWaveEngine {
       archetype.radius + 10,
       this.obstacles
     );
-    const maxHp = Math.round(archetype.baseHp * chapter.bossHpMult);
+    const maxHp = Math.max(
+      1,
+      Math.round(
+        archetype.baseHp * chapter.bossHpMult * this.getActiveDifficultyConfig().enemyHpMult
+      )
+    );
     this.encounteredDex.add(archetype.dexId);
     spriteCollab.getSheet(archetype.dexId, Boolean(archetype.isShiny), archetype.pokeApiSpriteId);
 
@@ -5633,8 +6863,12 @@ export class DungeonWaveEngine {
 
   private spawnRegularEnemy(initialRing: boolean): void {
     const eligible = ENEMY_ARCHETYPES.filter((e) => e.minWave <= this.wave);
+    let pool = eligible;
+    if (eligible.length > 14 && this.wave >= 20 && Math.random() < 0.78) {
+      pool = eligible.slice(Math.floor(eligible.length * 0.42));
+    }
     const archetype =
-      eligible[Math.floor(Math.pow(Math.random(), 0.72) * eligible.length)] ?? ENEMY_ARCHETYPES[0];
+      pool[Math.floor(Math.pow(Math.random(), 0.62) * pool.length)] ?? ENEMY_ARCHETYPES[0];
 
     const angle = Math.random() * Math.PI * 2;
     let x: number;
@@ -5678,8 +6912,17 @@ export class DungeonWaveEngine {
     }
 
     const hpScale = 1 + (this.wave - 1) * 0.24;
-    const dungeonHpMult = this.gameMode === 'dungeon' ? 2 : 1;
-    const maxHp = Math.round(archetype.baseHp * hpScale * dungeonHpMult);
+    const dungeonHpMult =
+      this.gameMode === 'dungeon' ? 2 : this.gameMode === 'skill_tree' ? 1.25 : 1;
+    const maxHp = Math.max(
+      1,
+      Math.round(
+        archetype.baseHp *
+          hpScale *
+          dungeonHpMult *
+          this.getActiveDifficultyConfig().enemyHpMult
+      )
+    );
 
     this.encounteredDex.add(archetype.dexId);
     this.enemies.push({
@@ -5720,7 +6963,9 @@ export class DungeonWaveEngine {
   }
 
   private spawnBossesForWave(wave: number): EnemyEntity[] {
-    const isMegaWave = wave > 0 && wave % 30 === 0;
+    const maxModeWave = this.getCurrentModeMaxWave();
+    const isFinalWave = wave >= maxModeWave;
+    const isMegaWave = (wave > 0 && wave % 30 === 0) || isFinalWave;
     const pastMegaWaves = Math.floor(Math.max(0, wave - 1) / 30);
     const encounterNum = Math.max(0, Math.floor(wave / 3) - 1 - pastMegaWaves);
 
@@ -5728,13 +6973,17 @@ export class DungeonWaveEngine {
     if (wave === 60) megaIds = ['arceus_boss'];
     else if (wave === 90) megaIds = ['deoxys_boss'];
     else if (wave === 120) megaIds = ['koraidon_boss', 'miraidon_boss'];
-    else if (wave >= MAX_GAME_WAVE) megaIds = ['eternatus_boss'];
+    else if (wave === 150) megaIds = ['eternatus_boss'];
+    else if (wave === 180) megaIds = ['calyrex_boss'];
+    else if (wave === 210) megaIds = ['hoopa_boss'];
+    else if (wave === 240) megaIds = ['zygarde_omega_boss'];
+    else if (wave >= MAX_DUNGEON_WAVE) megaIds = ['arceus_omega_boss'];
 
     const encounterIds = isMegaWave
       ? megaIds
       : BOSS_ENCOUNTERS[encounterNum % BOSS_ENCOUNTERS.length] ?? ['gengar_boss'];
     const loopTier = isMegaWave
-      ? wave > MAX_GAME_WAVE
+      ? wave > maxModeWave
         ? Math.max(0, Math.floor(wave / 30) - 1)
         : 0
       : Math.floor(encounterNum / BOSS_ENCOUNTERS.length);
@@ -5773,14 +7022,19 @@ export class DungeonWaveEngine {
         ? 1
         : 1 + Math.max(0, wave - archetype.minWave) * 0.05;
       const coopBossHpMult = this.coopRoom ? 2 : 1;
-      const dungeonHpMult = this.gameMode === 'dungeon' ? 2 : 1;
-      const maxHp = Math.round(
-        archetype.baseHp *
-          countHpFactor *
-          waveBonus *
-          (1 + loopTier * 0.85) *
-          coopBossHpMult *
-          dungeonHpMult
+      const dungeonHpMult =
+        this.gameMode === 'dungeon' ? 2 : this.gameMode === 'skill_tree' ? 1.25 : 1;
+      const maxHp = Math.max(
+        1,
+        Math.round(
+          archetype.baseHp *
+            countHpFactor *
+            waveBonus *
+            (1 + loopTier * 0.85) *
+            coopBossHpMult *
+            dungeonHpMult *
+            this.getActiveDifficultyConfig().enemyHpMult
+        )
       );
       this.encounteredDex.add(archetype.dexId);
 
@@ -5857,7 +7111,17 @@ export class DungeonWaveEngine {
         : archetype.baseHp;
     // Arena Co-op doubles Boss & Mega Boss HP (2×) for 2-3 player teams
     const coopBossHpMult = this.coopRoom ? 2 : 1;
-    const maxHp = Math.round(effectiveBase * 0.92 * tierScale * 2 * coopBossHpMult);
+    const maxHp = Math.max(
+      1,
+      Math.round(
+        effectiveBase *
+          0.92 *
+          tierScale *
+          2 *
+          coopBossHpMult *
+          this.getActiveDifficultyConfig().enemyHpMult
+      )
+    );
     this.encounteredDex.add(archetype.dexId);
 
     const boss: EnemyEntity = {
@@ -6693,6 +7957,7 @@ export class DungeonWaveEngine {
           lungeDist: 16,
           knockback: 65,
           attackType: 'normal',
+          style: 'fang_bite',
         });
         break;
       case 'caterpie':
@@ -6741,6 +8006,7 @@ export class DungeonWaveEngine {
             lungeDist: 6,
             knockback: 35,
             attackType: 'water',
+            style: 'water_splash',
           });
         }
         break;
@@ -6753,6 +8019,7 @@ export class DungeonWaveEngine {
           lungeDist: 14,
           knockback: 185,
           attackType: 'normal',
+          style: 'headbutt_bash',
         });
         break;
       case 'zigzagoon':
@@ -6765,6 +8032,7 @@ export class DungeonWaveEngine {
           knockback: 80,
           attackType: 'normal',
           moveForwardPx: 26,
+          style: 'swift_claws',
         });
         break;
       case 'wooper':
@@ -6856,6 +8124,8 @@ export class DungeonWaveEngine {
           lungeDist: 16,
           knockback: 230,
           attackType: 'normal',
+          style: 'heavy_slam',
+          duration: 0.26,
         });
         break;
       case 'lapras':
@@ -6887,6 +8157,7 @@ export class DungeonWaveEngine {
           knockback: 90,
           attackType: 'ghost',
           bonusCritChance: 0.35,
+          style: 'shadow_claws',
         });
         break;
       case 'absol':
@@ -6900,6 +8171,7 @@ export class DungeonWaveEngine {
           attackType: 'dark',
           moveForwardPx: 28,
           applyAbsolMark: true,
+          style: 'night_crescent',
         });
         break;
       case 'flygon':
@@ -6948,6 +8220,8 @@ export class DungeonWaveEngine {
           lungeDist: 18,
           knockback: 220,
           attackType: 'steel',
+          style: 'giant_hammer',
+          duration: 0.25,
         });
         break;
       case 'heracross':
@@ -6960,6 +8234,7 @@ export class DungeonWaveEngine {
           knockback: 165,
           attackType: 'fighting',
           ignoresDefense: true,
+          style: 'horn_pierce',
         });
         break;
       case 'togekiss':
@@ -6991,6 +8266,7 @@ export class DungeonWaveEngine {
           knockback: 55,
           attackType: 'ice',
           multiHits: 3,
+          style: 'ice_claws',
         });
         break;
 
@@ -7005,6 +8281,7 @@ export class DungeonWaveEngine {
           knockback: 125,
           attackType: 'dragon',
           inflictBleedSec: 3.0,
+          style: 'dragon_rend',
         });
         break;
       case 'metagross':
@@ -7024,6 +8301,8 @@ export class DungeonWaveEngine {
           lungeDist: 20,
           knockback: 180,
           attackType: 'steel',
+          style: 'meteor_punch',
+          duration: 0.23,
         });
         break;
       case 'tyranitar':
@@ -7035,6 +8314,8 @@ export class DungeonWaveEngine {
           lungeDist: 16,
           knockback: 210,
           attackType: 'ground',
+          style: 'rock_crush',
+          duration: 0.24,
         });
         pushVolley(3, 0.28, 430, {
           kind: 'mud_splat',
@@ -7135,6 +8416,8 @@ export class DungeonWaveEngine {
           lungeDist: 20,
           knockback: 165,
           attackType: 'ice',
+          style: 'glacial_greatsword',
+          duration: 0.24,
         });
         this.groundPatches.push({
           x: this.px + Math.cos(baseAngle) * 52,
@@ -7156,6 +8439,8 @@ export class DungeonWaveEngine {
           lungeDist: 20,
           knockback: 170,
           attackType: 'steel',
+          style: 'shogun_slash',
+          duration: 0.22,
         });
         break;
       case 'annihilape':
@@ -7169,6 +8454,7 @@ export class DungeonWaveEngine {
           attackType: 'ghost',
           multiHits: 2,
           ignoresDefense: true,
+          style: 'phantom_flurry',
         });
         break;
 
@@ -7216,6 +8502,8 @@ export class DungeonWaveEngine {
           lungeDist: 22,
           knockback: 155,
           attackType: 'ghost',
+          style: 'dimensional_rift',
+          duration: 0.24,
         });
         break;
       }
@@ -7233,6 +8521,8 @@ export class DungeonWaveEngine {
       lungeDist: number;
       knockback: number;
       attackType: PokemonTypeId;
+      style: GbaMeleeStyle;
+      duration?: number;
       moveForwardPx?: number;
       bonusCritChance?: number;
       multiHits?: number;
@@ -7262,6 +8552,7 @@ export class DungeonWaveEngine {
       this.py = nextPos.y;
     }
 
+    const slashDur = opts.duration ?? 0.2;
     this.meleeSlashes.push({
       x: this.px,
       y: this.py,
@@ -7270,11 +8561,27 @@ export class DungeonWaveEngine {
       halfArc: opts.halfArc,
       sweepDir,
       isCross: Boolean(opts.multiHits && opts.multiHits >= 2),
-      life: 0.2,
-      maxLife: 0.2,
-      style: 'scyther',
+      life: slashDur,
+      maxLife: slashDur,
+      style: opts.style,
       isShiny: this.isShinyRun,
     });
+    if (this.coopRoom) {
+      arenaCoopClient.sendPlayerFx({
+        kind: 'melee_slash',
+        x: this.px,
+        y: this.py,
+        color: opts.color,
+        angle: baseAngle,
+        range: opts.range,
+        halfArc: opts.halfArc,
+        sweepDir,
+        isCross: Boolean(opts.multiHits && opts.multiHits >= 2),
+        duration: slashDur,
+        style: opts.style,
+        isShiny: this.isShinyRun,
+      });
+    }
 
     const hits = opts.multiHits ?? 1;
     for (const e of this.enemies) {
@@ -7374,6 +8681,36 @@ export class DungeonWaveEngine {
         range: 68 + (lvl - 1) * 7,
         halfArc: 1.18 + (lvl - 1) * 0.06,
       };
+    }
+    if (id === 'magikarp') {
+      return { range: 46 + lvl * 3, halfArc: Math.PI };
+    }
+    if (id === 'heracross') {
+      return { range: 86 + lvl * 6, halfArc: 0.92 };
+    }
+    if (id === 'tinkaton') {
+      return { range: 104 + lvl * 8, halfArc: 1.48 };
+    }
+    if (id === 'giratina') {
+      return { range: 102 + lvl * 8, halfArc: 1.56 };
+    }
+    if (id === 'kingambit') {
+      return { range: 98 + lvl * 8, halfArc: 1.56 };
+    }
+    if (id === 'baxcalibur') {
+      return { range: 96 + lvl * 7, halfArc: 1.35 };
+    }
+    if (id === 'garchomp') {
+      return { range: 94 + lvl * 7, halfArc: 1.48 };
+    }
+    if (id === 'snorlax') {
+      return { range: 92 + lvl * 8, halfArc: 1.38 };
+    }
+    if (id === 'metagross') {
+      return { range: 88 + lvl * 6, halfArc: 1.32 };
+    }
+    if (id === 'tyranitar') {
+      return { range: 84 + lvl * 6, halfArc: 1.35 };
     }
     return {
       range: 64 + (lvl - 1) * 7,
@@ -10111,8 +11448,12 @@ export class DungeonWaveEngine {
           this.spawnRing(ep.x, ep.y, ep.color, ep.splashRadius * 0.85);
           if (!isShadowDiving && Math.hypot(ep.x - this.px, ep.y - this.py) <= ep.splashRadius) {
             const dealt = this.hurtPlayer(Math.max(4, Math.round(ep.damage * 0.72)), ep.attackType);
-            if (ep.inflictsBurn && dealt) {
-              this.applyBurnToPlayer(4.0, Math.max(3, Math.round(ep.damage * 0.22)));
+            if (dealt) {
+              if (ep.inflictsBurn) {
+                this.applyBurnToPlayer(4.0, Math.max(3, Math.round(ep.damage * 0.22)));
+              } else {
+                this.maybeInflictTypeStatusOnPlayer(ep.attackType, ep.damage, 0.9);
+              }
             }
           }
         }
@@ -10122,8 +11463,12 @@ export class DungeonWaveEngine {
 
       if (!isShadowDiving && Math.hypot(ep.x - this.px, ep.y - this.py) < ep.radius + 14) {
         const dealt = this.hurtPlayer(ep.damage, ep.attackType);
-        if (ep.inflictsBurn && dealt) {
-          this.applyBurnToPlayer(4.2, Math.max(3, Math.round(ep.damage * 0.24)));
+        if (dealt) {
+          if (ep.inflictsBurn) {
+            this.applyBurnToPlayer(4.2, Math.max(3, Math.round(ep.damage * 0.24)));
+          } else {
+            this.maybeInflictTypeStatusOnPlayer(ep.attackType, ep.damage, 1.0);
+          }
         }
         if (ep.splashRadius && ep.splashRadius > 0) {
           this.spawnRing(ep.x, ep.y, ep.color, ep.splashRadius * 0.85);
@@ -10253,9 +11598,10 @@ export class DungeonWaveEngine {
         const dealt = this.hurtPlayer(h.damage, h.attackType);
         if (dealt && h.inflictsBurn) {
           this.applyBurnToPlayer(3.8, Math.max(3, Math.round(h.damage * 0.22)));
-        }
-        if (dealt && h.inflictsSlow) {
-          this.addDamageNumber(this.px, this.py - 40, 'CONGELADO!', '#67E8F9', 1.02);
+        } else if (dealt && h.inflictsSlow) {
+          this.applyFreezeToPlayer(1.3);
+        } else if (dealt) {
+          this.maybeInflictTypeStatusOnPlayer(h.attackType, h.damage, 1.0);
         }
       }
 
@@ -10419,8 +11765,12 @@ export class DungeonWaveEngine {
           if (playerDist < e.archetype.radius + 14 && !(e.archetype.isExploder && e.fuseTimer > 0)) {
             const contactDmg = this.computeEnemyDamage(e, 1);
             const dealt = this.hurtPlayer(contactDmg, e.archetype.pokemonType);
-            if (e.archetype.inflictsBurn && dealt) {
-              this.applyBurnToPlayer(4.2, Math.max(3, Math.round(contactDmg * 0.24)));
+            if (dealt) {
+              if (e.archetype.inflictsBurn) {
+                this.applyBurnToPlayer(4.2, Math.max(3, Math.round(contactDmg * 0.24)));
+              } else {
+                this.maybeInflictTypeStatusOnPlayer(e.archetype.pokemonType, contactDmg, 0.85);
+              }
             }
           }
         }
@@ -10930,8 +12280,12 @@ export class DungeonWaveEngine {
       ) {
         const contactDmg = this.computeEnemyDamage(e, 1);
         const dealt = this.hurtPlayer(contactDmg, e.archetype.pokemonType);
-        if (e.archetype.inflictsBurn && dealt) {
-          this.applyBurnToPlayer(4.2, Math.max(3, Math.round(contactDmg * 0.24)));
+        if (dealt) {
+          if (e.archetype.inflictsBurn) {
+            this.applyBurnToPlayer(4.2, Math.max(3, Math.round(contactDmg * 0.24)));
+          } else {
+            this.maybeInflictTypeStatusOnPlayer(e.archetype.pokemonType, contactDmg, 0.85);
+          }
         }
       }
     }
@@ -12884,8 +14238,18 @@ export class DungeonWaveEngine {
         case 'zygarde_boss':
         case 'solgaleo_boss':
         case 'necrozma_boss':
-        case 'terapagos_boss': {
-          // Signature Legendary Astral Ring + 5 aimed beams
+        case 'terapagos_boss':
+        case 'nihilego_boss':
+        case 'xurkitree_boss':
+        case 'celesteela_boss':
+        case 'naganadel_boss':
+        case 'regieleki_boss':
+        case 'regidrago_boss':
+        case 'chi_yu_boss':
+        case 'pecharunt_boss':
+        case 'raging_bolt_boss':
+        case 'iron_crown_boss': {
+          // Signature Legendary / Ultra Astral Ring + 5 aimed beams
           for (let k = 0; k < 12; k++) {
             pushBossOrb(baseAngle + (k * Math.PI * 2) / 12, 224, k % 2 === 0 ? e.archetype.fallbackColor : '#FDE047', 10, 2.8);
           }
@@ -12894,33 +14258,95 @@ export class DungeonWaveEngine {
           }
           break;
         }
-        case 'eternatus_boss': {
-          // Eternabeam Final Boss multi-phase barrage
+        case 'buzzwole_boss':
+        case 'pheromosa_boss':
+        case 'kartana_boss':
+        case 'guzzlord_boss':
+        case 'marshadow_boss':
+        case 'zeraora_boss':
+        case 'glastrier_boss':
+        case 'spectrier_boss':
+        case 'urshifu_boss':
+        case 'wo_chien_boss':
+        case 'chien_pao_boss':
+        case 'ting_lu_boss':
+        case 'ogerpon_boss':
+        case 'gouging_fire_boss':
+        case 'iron_boulder_boss': {
+          // Ruin / Mythical Crescent Volley + Radial Shockwave
+          for (let k = -3; k <= 3; k++) {
+            pushBossOrb(
+              baseAngle + k * 0.15,
+              258 - Math.abs(k) * 12,
+              Math.abs(k) <= 1 ? '#F8FAFC' : e.archetype.fallbackColor,
+              10,
+              2.6
+            );
+          }
+          for (let k = 0; k < 8; k++) {
+            pushBossOrb(baseAngle + (k * Math.PI * 2) / 8 + 0.2, 204, e.archetype.fallbackColor, 9, 2.7);
+          }
+          break;
+        }
+        case 'eternatus_boss':
+        case 'calyrex_boss':
+        case 'hoopa_boss':
+        case 'zygarde_omega_boss':
+        case 'arceus_omega_boss': {
+          // Endgame Mega Boss multi-phase barrage (Waves 150, 180, 210, 240, 250)
           const pattern = e.attackCycle % 3;
           e.attackCycle++;
           const enraged = e.hp < e.maxHp * 0.5;
+          const isFinalArceus = e.archetype.id === 'arceus_omega_boss';
+          const primaryCol = e.archetype.fallbackColor || '#C084FC';
+          const accentCol =
+            e.archetype.id === 'calyrex_boss'
+              ? '#7DD3FC'
+              : e.archetype.id === 'hoopa_boss'
+                ? '#FDE047'
+                : e.archetype.id === 'zygarde_omega_boss'
+                  ? '#4ADE80'
+                  : isFinalArceus
+                    ? '#38BDF8'
+                    : '#E11D48';
+
           if (pattern === 0) {
-            const count = enraged ? 18 : 14;
+            const count = isFinalArceus ? (enraged ? 22 : 18) : enraged ? 18 : 14;
             for (let k = 0; k < count; k++) {
-              pushBossOrb(baseAngle + (k * Math.PI * 2) / count, k % 2 === 0 ? 248 : 206, k % 2 === 0 ? '#C084FC' : '#E11D48', 11, 3.0);
+              pushBossOrb(
+                baseAngle + (k * Math.PI * 2) / count,
+                k % 2 === 0 ? 256 : 210,
+                k % 2 === 0 ? primaryCol : accentCol,
+                11,
+                3.0
+              );
             }
-            for (let k = -2; k <= 2; k++) {
-              pushBossOrb(baseAngle + k * 0.12, 290, '#FDE047', 10, 2.6);
+            const spread = isFinalArceus ? 3 : 2;
+            for (let k = -spread; k <= spread; k++) {
+              pushBossOrb(baseAngle + k * 0.11, 296, '#FDE047', 10, 2.6);
             }
           } else if (pattern === 1) {
             const spin = this.ambientTime * 1.25;
-            for (let k = 0; k < 10; k++) {
-              pushBossOrb(spin + (k * Math.PI * 2) / 10, 226, '#C084FC', 10, 3.0);
-              pushBossOrb(-spin + ((k + 0.5) * Math.PI * 2) / 10, 256, '#FB7185', 9, 2.8);
+            const arms = isFinalArceus ? 12 : 10;
+            for (let k = 0; k < arms; k++) {
+              pushBossOrb(spin + (k * Math.PI * 2) / arms, 232, primaryCol, 10, 3.0);
+              pushBossOrb(-spin + ((k + 0.5) * Math.PI * 2) / arms, 264, accentCol, 9, 2.8);
             }
           } else {
-            for (const off of [-0.48, 0, 0.48]) {
+            const fans = isFinalArceus ? [-0.62, -0.31, 0, 0.31, 0.62] : [-0.48, 0, 0.48];
+            for (const off of fans) {
               for (let k = -1; k <= 1; k++) {
-                pushBossOrb(baseAngle + off + k * 0.11, 272, off === 0 ? '#FDE047' : '#C084FC', 10, 2.8);
+                pushBossOrb(
+                  baseAngle + off + k * 0.11,
+                  278,
+                  off === 0 ? '#FDE047' : primaryCol,
+                  10,
+                  2.8
+                );
               }
             }
           }
-          this.spawnRing(e.x, e.y, '#C084FC', 96);
+          this.spawnRing(e.x, e.y, primaryCol, isFinalArceus ? 116 : 96);
           break;
         }
         default: {
@@ -13059,9 +14485,9 @@ export class DungeonWaveEngine {
           halfArc: 1.35,
           sweepDir: (e.attackCycle++ & 1) === 0 ? 1 : -1,
           isCross: false,
-          life: 0.22,
-          maxLife: 0.22,
-          style: 'sandile_claw',
+          life: 0.24,
+          maxLife: 0.24,
+          style: 'rock_crush',
           isRemote: true,
         });
         const dx = this.px - e.x;
@@ -13172,10 +14598,10 @@ export class DungeonWaveEngine {
           halfArc: 1.56,
           sweepDir: (e.attackCycle++ & 1) === 0 ? 1 : -1,
           isCross: false,
-          life: 0.22,
-          maxLife: 0.22,
-          style: 'ceruledge',
-          isShiny: true,
+          life: 0.24,
+          maxLife: 0.24,
+          style: 'dimensional_rift',
+          isShiny: false,
           isRemote: true,
         });
         const dx = this.px - e.x;
@@ -13877,7 +15303,13 @@ export class DungeonWaveEngine {
             if (eff.element === 'fire') {
               this.applyBurnToPlayer(4.5, Math.max(4, Math.round(eff.damage * 0.25)));
             } else if (eff.element === 'poison') {
-              this.applyBurnToPlayer(4.0, Math.max(3, Math.round(eff.damage * 0.22)));
+              this.applyPoisonToPlayer(4.8, Math.max(3, Math.round(eff.damage * 0.22)));
+            } else if (eff.element === 'electric') {
+              this.applyParalyzeToPlayer(3.6);
+            } else if (eff.element === 'ice') {
+              this.applyFreezeToPlayer(1.3);
+            } else if (eff.element === 'fairy') {
+              this.applyConfuseToPlayer(2.6);
             }
           }
         }
@@ -13963,12 +15395,48 @@ export class DungeonWaveEngine {
       attackType ?? specialCritType ?? this.starter.pokemonType;
     const eff = getTypeEffectiveness(resolvedAttackType, e.archetype.pokemonType);
     const shredMult = e.defenseShredTimer && e.defenseShredTimer > 0 ? 1.28 : 1;
-    const finalAmount = Math.max(1, Math.round(amount * eff.multiplier * shredMult));
+    const hasEnemyStatus =
+      e.burnTimer > 0 ||
+      e.poisonTimer > 0 ||
+      e.freezeTimer > 0 ||
+      e.paralyzeTimer > 0 ||
+      e.sleepTimer > 0 ||
+      e.confuseTimer > 0;
+    const stStatusMult =
+      this.gameMode === 'skill_tree' && hasEnemyStatus
+        ? 1 + this.skillTreeBonuses.statusTargetDamageBonus
+        : 1;
+    const finalAmount = Math.max(
+      1,
+      Math.round(amount * eff.multiplier * shredMult * stStatusMult)
+    );
     if (this.weavileFreezeNextHit && !fromSuper) {
       this.weavileFreezeNextHit = false;
       this.weavileStealthTimer = 0;
       this.applyStatusToEnemy(e, 'frz', 2.8);
       this.addDamageNumber(e.x, e.y - e.archetype.radius - 14, 'CONGELADO!', '#7DD3FC', 1.15);
+    }
+    if (this.gameMode === 'skill_tree' && countAsPlayerDamage) {
+      const st = this.skillTreeBonuses;
+      if (st.poisonChance > 0 && Math.random() < st.poisonChance) {
+        this.applyStatusToEnemy(
+          e,
+          'psn',
+          4.8,
+          Math.max(8, Math.round(amount * 0.24 * (1 + st.poisonDamageBonus)))
+        );
+      }
+      if (st.burnChance > 0 && Math.random() < st.burnChance) {
+        this.applyStatusToEnemy(
+          e,
+          'brn',
+          4.5,
+          Math.max(8, Math.round(amount * 0.24 * (1 + st.burnDamageBonus)))
+        );
+      }
+      if (st.freezeChance > 0 && Math.random() < st.freezeChance) {
+        this.applyStatusToEnemy(e, 'frz', e.archetype.isBoss ? 1.25 : 2.1);
+      }
     }
 
     if (this.gameMode === 'pvp' && e.pvpPlayerId) {
@@ -14047,7 +15515,7 @@ export class DungeonWaveEngine {
     }
 
     if (isCrit) {
-      this.spawnCritBurst(e.x, e.y);
+      this.spawnCritBurst(e.x, e.y, knockVx, knockVy, eff.tier === 'super');
       this.triggerShake(eff.tier === 'super' ? 3.8 : 3.2, 0.09);
       const critLabel =
         eff.tier === 'super'
@@ -14078,9 +15546,13 @@ export class DungeonWaveEngine {
             : `${finalAmount}`;
       const dmgColor =
         eff.tier === 'super'
-          ? '#FDE047'
+          ? this.colorblindMode
+            ? '#FEF08A'
+            : '#FDE047'
           : eff.tier === 'weak'
-            ? '#94A3B8'
+            ? this.colorblindMode
+              ? '#7DD3FC'
+              : '#94A3B8'
             : color;
       const dmgScale =
         eff.tier === 'super'
@@ -14106,8 +15578,8 @@ export class DungeonWaveEngine {
         this.addDamageNumber(
           e.x,
           e.y - e.archetype.radius - 18,
-          'SUPER EFETIVO!',
-          '#FBBF24',
+          this.colorblindMode ? 'SUPER EFETIVO ▲' : 'SUPER EFETIVO!',
+          this.colorblindMode ? '#FACC15' : '#FBBF24',
           0.95
         );
       } else if (eff.tier === 'weak' && this.ambientTime - this.lastWeakEffTextAt >= 0.68) {
@@ -14115,11 +15587,20 @@ export class DungeonWaveEngine {
         this.addDamageNumber(
           e.x,
           e.y - e.archetype.radius - 16,
-          'Pouco efetivo',
-          '#94A3B8',
+          this.colorblindMode ? 'Pouco efetivo ▼' : 'Pouco efetivo',
+          this.colorblindMode ? '#7DD3FC' : '#94A3B8',
           0.8
         );
       }
+      this.spawnImpactSparks(
+        e.x,
+        e.y,
+        knockVx,
+        knockVy,
+        dmgColor,
+        eff.tier,
+        Boolean(e.archetype.isBoss)
+      );
       soundEngine.playHit(Boolean(e.archetype.isBoss));
     }
   }
@@ -14190,11 +15671,19 @@ export class DungeonWaveEngine {
       this.storyKillsInChapter++;
     }
     this.addSuperCharge(e.archetype.isBoss ? 30 : 7.5);
-    this.spawnBurst(e.x, e.y, e.archetype.fallbackColor, e.archetype.isBoss ? 18 : 7);
+    this.spawnKoBurst(
+      e.x,
+      e.y,
+      e.archetype.fallbackColor,
+      Boolean(e.archetype.isBoss),
+      Boolean(e.archetype.isMegaBoss)
+    );
 
-    // XP orbs & Level-Up TM upgrades apply to Dungeon & Story Mode; Arena uses end-of-wave attribute upgrades
+    // XP orbs apply to Dungeon, Story & Skill Tree modes; Arena uses end-of-wave attribute upgrades
     if (
-      (this.gameMode === 'dungeon' || this.gameMode === 'story') &&
+      (this.gameMode === 'dungeon' ||
+        this.gameMode === 'story' ||
+        this.gameMode === 'skill_tree') &&
       (e.archetype.isBoss || Math.random() < 0.68)
     ) {
       this.spawnPickupClear(
@@ -14244,7 +15733,7 @@ export class DungeonWaveEngine {
           '#FEF08A',
           1.42
         );
-        if (this.gameMode === 'dungeon') {
+        if (this.gameMode === 'dungeon' || this.gameMode === 'skill_tree') {
           // Brief 3.5s victory breather to collect golden loot before Wave 31 resumes
           this.waveTimer = Math.max(this.waveTimer, WAVE_DURATION_SEC - 3.5);
         }
@@ -14265,11 +15754,12 @@ export class DungeonWaveEngine {
       }
 
       // In Dungeon mode, queue Boss Attribute Reward modal immediately after boss defeat
-      // (unless this was the Wave 150 final victory boss).
+      // (unless this was the final victory boss at Wave 250).
+      const finalDungeonWave = this.getCurrentModeMaxWave();
       const isFinalDungeonVictoryBoss =
-        this.gameMode === 'dungeon' &&
-        this.wave >= MAX_GAME_WAVE &&
-        this.bossSpawnedForWave >= MAX_GAME_WAVE &&
+        (this.gameMode === 'dungeon' || this.gameMode === 'skill_tree') &&
+        this.wave >= finalDungeonWave &&
+        this.bossSpawnedForWave >= finalDungeonWave &&
         !this.enemies.some((other) => other.id !== e.id && other.archetype.isBoss && other.hp > 0);
       if (this.gameMode === 'dungeon' && !isFinalDungeonVictoryBoss) {
         this.pendingBossRewards.push({
@@ -14280,6 +15770,23 @@ export class DungeonWaveEngine {
           bossIsMegaBoss: isMega,
           bossType: e.archetype.pokemonType,
         });
+      } else if (this.gameMode === 'skill_tree' && !isFinalDungeonVictoryBoss) {
+        const gainedPoints = isMega ? 3 : 2;
+        this.skillTreePoints += gainedPoints;
+        if (this.skillTreeBonuses.bossKillHealBonus > 0) {
+          const healAmt = Math.round(this.maxHp * this.skillTreeBonuses.bossKillHealBonus);
+          this.hp = Math.min(this.maxHp, this.hp + healAmt);
+          this.addDamageNumber(this.px, this.py - 30, `+${healAmt} HP`, '#4ADE80', 1.1);
+        }
+        this.addDamageNumber(
+          this.px,
+          this.py - 46,
+          `+${gainedPoints} PH · ÁRVORE!`,
+          '#FDE047',
+          1.22
+        );
+        this.pendingSkillTreeOpenReason = 'boss';
+        this.emitHud(true);
       }
     } else {
       if (Math.random() < e.archetype.coinChance * fortuneMult) {
@@ -14310,17 +15817,221 @@ export class DungeonWaveEngine {
     }
   }
 
+  private clearPlayerStatuses(): void {
+    this.playerBurnTimer = 0;
+    this.playerBurnTickAccum = 0;
+    this.playerBurnVfxAccum = 0;
+    this.playerBurnDps = 4;
+    this.playerPoisonTimer = 0;
+    this.playerPoisonTickAccum = 0;
+    this.playerPoisonDps = 3.5;
+    this.playerParalyzeTimer = 0;
+    this.playerParalyzeStunTimer = 0;
+    this.playerParalyzeJoltCooldown = 0;
+    this.playerSleepTimer = 0;
+    this.playerFreezeTimer = 0;
+    this.playerConfuseTimer = 0;
+    this.playerStatusVfxAccum = 0;
+  }
+
+  private hasNegativePlayerStatus(): boolean {
+    return (
+      this.playerBurnTimer > 0 ||
+      this.playerPoisonTimer > 0 ||
+      this.playerParalyzeTimer > 0 ||
+      this.playerSleepTimer > 0 ||
+      this.playerFreezeTimer > 0 ||
+      this.playerConfuseTimer > 0
+    );
+  }
+
+  private getActivePlayerStatusVisuals(): PlayerStatusVisual[] {
+    const out: PlayerStatusVisual[] = [];
+    if (this.playerPoisonTimer > 0) {
+      out.push({
+        id: 'psn',
+        ratio: this.playerPoisonTimer / Math.max(0.1, this.playerPoisonMaxDuration),
+      });
+    }
+    if (this.playerParalyzeTimer > 0) {
+      out.push({
+        id: 'par',
+        ratio: this.playerParalyzeTimer / Math.max(0.1, this.playerParalyzeMaxDuration),
+      });
+    }
+    const effectiveSleep = Math.max(this.playerSleepTimer, this.snorlaxSleepTimer);
+    if (effectiveSleep > 0) {
+      const sleepMax =
+        this.snorlaxSleepTimer >= this.playerSleepTimer
+          ? 2.0
+          : Math.max(0.1, this.playerSleepMaxDuration);
+      out.push({ id: 'slp', ratio: Math.min(1, effectiveSleep / sleepMax) });
+    }
+    if (this.playerBurnTimer > 0) {
+      out.push({
+        id: 'brn',
+        ratio: this.playerBurnTimer / Math.max(0.1, this.playerBurnMaxDuration),
+      });
+    }
+    if (this.playerFreezeTimer > 0) {
+      out.push({
+        id: 'frz',
+        ratio: this.playerFreezeTimer / Math.max(0.1, this.playerFreezeMaxDuration),
+      });
+    }
+    if (this.playerConfuseTimer > 0) {
+      out.push({
+        id: 'cnf',
+        ratio: this.playerConfuseTimer / Math.max(0.1, this.playerConfuseMaxDuration),
+      });
+    }
+    return out;
+  }
+
+  private getActivePlayerStatusIds(): GbaStatusId[] {
+    return this.getActivePlayerStatusVisuals().map((s) => s.id);
+  }
+
+  private scalePlayerStatusDuration(duration: number): number {
+    if (this.gameMode === 'skill_tree' && this.skillTreeBonuses.statusDurationResist > 0) {
+      return Math.max(0.45, duration * (1 - this.skillTreeBonuses.statusDurationResist));
+    }
+    return duration;
+  }
+
   private applyBurnToPlayer(duration: number, dps: number): void {
     if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    const effDur = this.scalePlayerStatusDuration(duration);
     const wasBurning = this.playerBurnTimer > 0;
-    this.playerBurnTimer = Math.max(this.playerBurnTimer, duration);
+    this.playerBurnTimer = Math.max(this.playerBurnTimer, effDur);
+    this.playerBurnMaxDuration = Math.max(this.playerBurnMaxDuration, this.playerBurnTimer);
     this.playerBurnDps = Math.max(this.playerBurnDps, Math.min(22, Math.max(3, dps)));
     if (!wasBurning) {
+      this.playerBurnMaxDuration = Math.max(0.6, effDur);
       this.playerBurnTickAccum = 0.25;
       this.spawnStatusBurst(this.px, this.py, 'brn', 8);
       this.addDamageNumber(this.px, this.py - 40, 'QUEIMADO!', '#FB923C', 1.12);
       soundEngine.playStatusEffect('brn');
       this.emitHud(true);
+    }
+  }
+
+  private applyPoisonToPlayer(duration: number, dps: number): void {
+    if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    const pType: string = this.getEffectiveStarter().pokemonType;
+    if (pType === 'poison' || pType === 'steel') return;
+    const effDur = this.scalePlayerStatusDuration(duration);
+    const wasPoisoned = this.playerPoisonTimer > 0;
+    this.playerPoisonTimer = Math.max(this.playerPoisonTimer, effDur);
+    this.playerPoisonMaxDuration = Math.max(this.playerPoisonMaxDuration, this.playerPoisonTimer);
+    this.playerPoisonDps = Math.max(this.playerPoisonDps, Math.min(20, Math.max(3, dps)));
+    if (!wasPoisoned) {
+      this.playerPoisonMaxDuration = Math.max(0.6, effDur);
+      this.playerPoisonTickAccum = 0.3;
+      this.spawnStatusBurst(this.px, this.py, 'psn', 8);
+      this.addDamageNumber(this.px, this.py - 40, 'ENVENENADO!', '#C084FC', 1.12);
+      soundEngine.playStatusEffect('psn');
+      this.emitHud(true);
+    }
+  }
+
+  private applyParalyzeToPlayer(duration: number): void {
+    if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    const pType = this.getEffectiveStarter().pokemonType;
+    if (pType === 'electric' || pType === 'ground') return;
+    if (this.gameMode !== 'pvp' && this.playerParalyzeTimer <= 0 && this.playerStatusImmunityCooldown > 0) {
+      return;
+    }
+    const effDur = this.scalePlayerStatusDuration(duration);
+    const wasParalyzed = this.playerParalyzeTimer > 0;
+    this.playerParalyzeTimer = Math.max(this.playerParalyzeTimer, effDur);
+    this.playerParalyzeMaxDuration = Math.max(this.playerParalyzeMaxDuration, this.playerParalyzeTimer);
+    if (!wasParalyzed) {
+      this.playerParalyzeMaxDuration = Math.max(0.5, effDur);
+      this.playerParalyzeJoltCooldown = 0.85;
+      this.playerParalyzeStunTimer = 0.14;
+      this.spawnStatusBurst(this.px, this.py, 'par', 8);
+      this.addDamageNumber(this.px, this.py - 40, 'PARALISADO!', '#FACC15', 1.12);
+      soundEngine.playStatusEffect('par');
+      this.emitHud(true);
+    }
+  }
+
+  private applySleepToPlayer(duration: number): void {
+    if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    if (this.gameMode !== 'pvp' && this.playerSleepTimer <= 0 && this.playerStatusImmunityCooldown > 0) {
+      return;
+    }
+    const clamped = Math.min(2.1, Math.max(0.5, this.scalePlayerStatusDuration(duration)));
+    const wasAsleep = this.playerSleepTimer > 0;
+    this.playerSleepTimer = Math.max(this.playerSleepTimer, clamped);
+    this.playerSleepMaxDuration = Math.max(this.playerSleepMaxDuration, this.playerSleepTimer);
+    if (!wasAsleep) {
+      this.playerSleepMaxDuration = clamped;
+      this.spawnStatusBurst(this.px, this.py, 'slp', 8);
+      this.addDamageNumber(this.px, this.py - 40, 'DORMINDO!', '#A5B4FC', 1.12);
+      soundEngine.playStatusEffect('slp');
+      this.emitHud(true);
+    }
+  }
+
+  private applyFreezeToPlayer(duration: number): void {
+    if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    const pType = this.getEffectiveStarter().pokemonType;
+    if (pType === 'ice') return;
+    if (this.gameMode !== 'pvp' && this.playerFreezeTimer <= 0 && this.playerStatusImmunityCooldown > 0) {
+      return;
+    }
+    const clamped = Math.min(1.5, Math.max(0.45, this.scalePlayerStatusDuration(duration)));
+    const wasFrozen = this.playerFreezeTimer > 0;
+    this.playerFreezeTimer = Math.max(this.playerFreezeTimer, clamped);
+    this.playerFreezeMaxDuration = Math.max(this.playerFreezeMaxDuration, this.playerFreezeTimer);
+    if (!wasFrozen) {
+      this.playerFreezeMaxDuration = clamped;
+      this.spawnStatusBurst(this.px, this.py, 'frz', 8);
+      this.addDamageNumber(this.px, this.py - 40, 'CONGELADO!', '#67E8F9', 1.12);
+      soundEngine.playStatusEffect('frz');
+      this.emitHud(true);
+    }
+  }
+
+  private applyConfuseToPlayer(duration: number): void {
+    if (this.isPlayerShadowDiving() || this.isPlayerSwooping() || this.hp <= 0) return;
+    if (this.gameMode !== 'pvp' && this.playerConfuseTimer <= 0 && this.playerStatusImmunityCooldown > 0) {
+      return;
+    }
+    const clamped = Math.min(3.0, Math.max(0.6, this.scalePlayerStatusDuration(duration)));
+    const wasConfused = this.playerConfuseTimer > 0;
+    this.playerConfuseTimer = Math.max(this.playerConfuseTimer, clamped);
+    this.playerConfuseMaxDuration = Math.max(this.playerConfuseMaxDuration, this.playerConfuseTimer);
+    if (!wasConfused) {
+      this.playerConfuseMaxDuration = clamped;
+      this.spawnStatusBurst(this.px, this.py, 'cnf', 7);
+      this.addDamageNumber(this.px, this.py - 40, 'CONFUSO!', '#F472B6', 1.1);
+      soundEngine.playStatusEffect('cnf');
+      this.emitHud(true);
+    }
+  }
+
+  private maybeInflictTypeStatusOnPlayer(
+    attackType: CombatTypeId | undefined,
+    sourceDamage: number,
+    chanceScale = 1
+  ): void {
+    if (!attackType || this.hp <= 0) return;
+    const roll = Math.random();
+    if (attackType === 'poison' && roll < 0.34 * chanceScale) {
+      this.applyPoisonToPlayer(4.5, Math.max(3, Math.round(sourceDamage * 0.2)));
+    } else if (attackType === 'electric' && roll < 0.28 * chanceScale) {
+      this.applyParalyzeToPlayer(3.4);
+    } else if (attackType === 'ice' && roll < 0.22 * chanceScale) {
+      this.applyFreezeToPlayer(1.25);
+    } else if ((attackType === 'psychic' || attackType === 'fairy') && roll < 0.18 * chanceScale) {
+      this.applySleepToPlayer(1.65);
+    } else if ((attackType === 'ghost' || attackType === 'dark') && roll < 0.15 * chanceScale) {
+      this.applyConfuseToPlayer(2.4);
+    } else if (attackType === 'fire' && roll < 0.18 * chanceScale) {
+      this.applyBurnToPlayer(3.8, Math.max(3, Math.round(sourceDamage * 0.2)));
     }
   }
 
@@ -14377,7 +16088,93 @@ export class DungeonWaveEngine {
       ? getTypeEffectiveness(attackType, this.starter.pokemonType, true)
       : { tier: 'neutral' as const, multiplier: 1 };
     const baxMult = this.baxcaliburVulnTimer > 0 ? 1.35 : 1;
-    const finalDamage = Math.max(1, Math.round(damage * eff.multiplier * baxMult));
+    let skillTreeDefMult = 1;
+    if (this.gameMode === 'skill_tree') {
+      const st = this.skillTreeBonuses;
+      if (eff.tier === 'super' && st.superEffectiveResist > 0) {
+        skillTreeDefMult *= Math.max(0.32, 1 - st.superEffectiveResist);
+      }
+      if (st.damageReduction > 0) {
+        skillTreeDefMult *= Math.max(0.45, 1 - st.damageReduction);
+      }
+    }
+    const diffDmgMult = this.getActiveDifficultyConfig().enemyDamageMult;
+    const finalDamage = Math.max(
+      1,
+      Math.round(damage * diffDmgMult * eff.multiplier * baxMult * skillTreeDefMult)
+    );
+
+    // Skill Tree Mode Exclusive Mechanic: ESQUIVA (chance to completely dodge Lethal or Super-Effective attacks!)
+    if (this.gameMode === 'skill_tree') {
+      const st = this.skillTreeBonuses;
+      const isSuperEff = eff.tier === 'super';
+      const isLethal = this.playerArmorHp + this.hp <= finalDamage;
+      if (isSuperEff || isLethal) {
+        let dodgeChance = 0;
+        if (isLethal && isSuperEff) {
+          dodgeChance = Math.min(
+            0.86,
+            Math.max(st.lethalDodgeChance, st.superEffectiveDodgeChance) + 0.12
+          );
+        } else if (isLethal) {
+          dodgeChance = Math.min(0.82, st.lethalDodgeChance);
+        } else if (isSuperEff) {
+          dodgeChance = Math.min(0.76, st.superEffectiveDodgeChance);
+        }
+        if (dodgeChance > 0 && Math.random() < dodgeChance) {
+          this.hurtInvuln = Math.max(this.hurtInvuln, 0.78);
+          // Phantom evasion afterimages + cyan ring burst
+          for (let g = 0; g < 3; g++) {
+            this.dashGhosts.push({
+              x: this.px + (g - 1) * 11,
+              y: this.py + (g % 2 === 0 ? -4 : 4),
+              dirRow: this.dirRow,
+              alpha: 0.78 - g * 0.14,
+            });
+          }
+          this.spawnRing(this.px, this.py, isLethal ? '#FDE047' : '#38BDF8', isLethal ? 64 : 50);
+          this.spawnBurst(this.px, this.py, '#7DD3FC', 12);
+          this.spawnDashDustBurst(this.px, this.py, this.facingX * 220, this.facingY * 220);
+          this.addDamageNumber(
+            this.px,
+            this.py - 36,
+            isLethal ? 'ESQUIVA LETAL!' : 'ESQUIVA! (SUPER)',
+            isLethal ? '#FEF08A' : '#38BDF8',
+            isLethal ? 1.32 : 1.2
+          );
+          soundEngine.playDash();
+          if (isLethal) {
+            soundEngine.playSuperReady();
+          }
+          if (st.dodgeDashRefund > 0 && this.dashCooldown > 0) {
+            this.dashCooldown = Math.max(
+              0,
+              this.dashCooldown - this.dashMaxCooldown * st.dodgeDashRefund
+            );
+          }
+          if (st.dodgeSpeedSurge) {
+            this.skillTreeSpeedSurgeTimer = Math.max(this.skillTreeSpeedSurgeTimer, 2.0);
+          }
+          if (st.dodgeMiragePulse) {
+            this.addSuperCharge(15);
+            this.spawnRing(this.px, this.py, '#60A5FA', 96);
+            for (const e of this.enemies) {
+              if (e.hp <= 0) continue;
+              const dx = e.x - this.px;
+              const dy = e.y - this.py;
+              const d = Math.hypot(dx, dy);
+              if (d > 0.1 && d <= 110 + e.archetype.radius) {
+                const kb = e.archetype.isBoss ? 80 : 250;
+                e.knockVx += (dx / d) * kb;
+                e.knockVy += (dy / d) * kb;
+              }
+            }
+          }
+          this.emitHud(true);
+          return false;
+        }
+      }
+    }
 
     // Mimikyu Disfarce Quebrado: negates lethal hit, enters Fury (+50% speed), teleports behind attacker!
     if (
@@ -14407,29 +16204,78 @@ export class DungeonWaveEngine {
 
     const armorRes = this.absorbDamageWithArmor(finalDamage);
 
+    if (this.gameMode === 'skill_tree' && this.skillTreeBonuses.thornsRatio > 0) {
+      const thornDmg = Math.max(5, Math.round(finalDamage * this.skillTreeBonuses.thornsRatio));
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const dx = e.x - this.px;
+        const dy = e.y - this.py;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.1 && d <= 86 + e.archetype.radius) {
+          this.damageEnemy(
+            e,
+            thornDmg,
+            '#4ADE80',
+            (dx / d) * 160,
+            (dy / d) * 160,
+            false,
+            false,
+            false,
+            'grass'
+          );
+        }
+      }
+    }
+
     if (armorRes.remaining > 0) {
       this.hp = Math.max(0, this.hp - armorRes.remaining);
       if (this.getEffectiveStarter().id === 'annihilape') {
         this.annihilapeRage = Math.min(100, this.annihilapeRage + Math.max(14, Math.round(armorRes.remaining * 0.9)));
       }
+      if (this.playerSleepTimer > 0 && this.hp > 0) {
+        this.playerSleepTimer = 0;
+        this.playerStatusImmunityCooldown = Math.max(this.playerStatusImmunityCooldown, 1.8);
+        this.addDamageNumber(this.px, this.py - 42, 'ACORDOU!', '#C7D2FE', 1.0);
+      }
     }
     this.hurtInvuln = 0.62;
     this.playerHitFlash = 0.24;
-    this.triggerShake(
-      armorRes.remaining === 0 ? 3.8 : eff.tier === 'super' ? 8.2 : 6.5,
-      0.16
+    if (armorRes.remaining > 0) {
+      this.triggerDamageScreenFeedback(armorRes.remaining, eff.tier === 'super', false);
+    } else {
+      this.triggerShake(armorRes.brokeArmor ? 5.6 : 3.8, 0.16);
+      if (armorRes.brokeArmor) {
+        this.triggerDamageScreenFeedback(Math.max(4, Math.round(this.maxHp * 0.08)), false, true);
+      }
+    }
+    this.spawnPlayerHitParticles(
+      this.px,
+      this.py,
+      armorRes.absorbed,
+      armorRes.brokeArmor,
+      armorRes.remaining,
+      eff.tier === 'super'
     );
     if (armorRes.remaining === 0) {
       this.addDamageNumber(this.px, this.py - 28, `-${armorRes.absorbed} ARMADURA`, '#CBD5E1', 1.06);
     } else {
       const label =
         eff.tier === 'super'
-          ? `-${armorRes.remaining} SUPER!`
+          ? this.colorblindMode
+            ? `-${armorRes.remaining} SUPER ▲`
+            : `-${armorRes.remaining} SUPER!`
           : eff.tier === 'weak'
-            ? `-${armorRes.remaining} RESIST.`
+            ? this.colorblindMode
+              ? `-${armorRes.remaining} RESIST. ▼`
+              : `-${armorRes.remaining} RESIST.`
             : `-${armorRes.remaining}`;
-      const color =
-        eff.tier === 'super'
+      const color = this.colorblindMode
+        ? eff.tier === 'super'
+          ? '#FACC15'
+          : eff.tier === 'weak'
+            ? '#7DD3FC'
+            : '#FB923C'
+        : eff.tier === 'super'
           ? '#FB7185'
           : eff.tier === 'weak'
             ? '#93C5FD'
@@ -14488,14 +16334,17 @@ export class DungeonWaveEngine {
           this.spawnPickupCollectEffect('coin', pk.x, pk.y, pk.value);
           soundEngine.playCoin();
         } else if (pk.kind === 'berry') {
-          this.hp = Math.min(this.maxHp, this.hp + pk.value);
-          if (this.playerBurnTimer > 0) {
-            this.playerBurnTimer = 0;
-            this.playerBurnTickAccum = 0;
-            this.addDamageNumber(this.px, this.py - 40, 'BRN CURADO!', '#67E8F9', 1.0);
+          const healVal =
+            this.gameMode === 'skill_tree' && this.skillTreeBonuses.berryHealBonus > 0
+              ? Math.round(pk.value * (1 + this.skillTreeBonuses.berryHealBonus))
+              : pk.value;
+          this.hp = Math.min(this.maxHp, this.hp + healVal);
+          if (this.hasNegativePlayerStatus()) {
+            this.clearPlayerStatuses();
+            this.addDamageNumber(this.px, this.py - 40, 'STATUS CURADO!', '#67E8F9', 1.0);
             this.emitHud(true);
           }
-          this.addDamageNumber(this.px, this.py - 26, `+${pk.value} HP`, '#4ADE80', 1.12);
+          this.addDamageNumber(this.px, this.py - 26, `+${healVal} HP`, '#4ADE80', 1.12);
           soundEngine.playHealBerry();
         } else if (pk.kind === 'magnet') {
           for (const other of this.pickups) {
@@ -14520,6 +16369,13 @@ export class DungeonWaveEngine {
     this.level++;
     // Steeper XP curve so each level feels earned
     this.xpToNext = Math.round(95 + (this.level - 1) * 58 + Math.pow(this.level, 1.65) * 16);
+    this.triggerLevelUpLightFlash();
+
+    if (this.gameMode === 'skill_tree') {
+      this.skillTreePoints += 1;
+      this.openSkillTree('level_up');
+      return;
+    }
 
     const choices = this.rollLevelUpChoices();
     if (choices.length > 0) {
@@ -14535,6 +16391,105 @@ export class DungeonWaveEngine {
     } else {
       this.hp = Math.min(this.maxHp, this.hp + 25);
       this.coinsRun += 20;
+    }
+  }
+
+  private triggerLevelUpLightFlash(): void {
+    const accent =
+      this.activeVisualColor ??
+      (this.isShinyRun ? this.starter.shinyFallbackColor : this.starter.fallbackColor);
+    const palette = ['#FFFFFF', '#FEF9C3', '#FDE047', '#F59E0B', accent];
+    const minDim = Math.max(360, Math.min(this.viewWidth || 960, this.viewHeight || 540));
+    const baseReach = minDim * 0.42;
+    const count = this.reducedMotion ? 10 : 34;
+
+    const particles: NonNullable<typeof this.levelUpFlashFx>['particles'] = [];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const roll = Math.random();
+      const kind: 'star' | 'orb' | 'streak' =
+        roll < 0.44 ? 'star' : roll < 0.78 ? 'orb' : 'streak';
+      const maxLife = this.reducedMotion
+        ? 0.35 + Math.random() * 0.18
+        : 0.48 + Math.random() * 0.46;
+      particles.push({
+        angle,
+        speed: this.reducedMotion
+          ? baseReach * (0.25 + Math.random() * 0.3)
+          : baseReach * (0.62 + Math.random() * 1.05),
+        dist: 6 + Math.random() * 16,
+        driftY: -(10 + Math.random() * 22),
+        size:
+          kind === 'star'
+            ? 4.0 + Math.random() * 4.8
+            : kind === 'streak'
+              ? 2.0 + Math.random() * 2.2
+              : 2.0 + Math.random() * 3.0,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        kind,
+        twinklePhase: Math.random() * Math.PI * 2,
+        life: maxLife,
+        maxLife,
+        drag: this.reducedMotion ? 4.4 : 2.4 + Math.random() * 1.1,
+      });
+    }
+
+    this.levelUpFlashFx = {
+      timer: 0,
+      maxDuration: this.reducedMotion ? 0.55 : 0.98,
+      accentColor: accent,
+      particles,
+    };
+
+    // World-space radiant light burst around the player so residual sparkles shimmer on resume
+    const worldCount = this.reducedMotion ? 6 : 16;
+    this.particles.push({
+      x: this.px,
+      y: this.py,
+      vx: 0,
+      vy: 0,
+      size: 16,
+      life: 0.42,
+      maxLife: 0.42,
+      color: '#FEF08A',
+      shape: 'ring',
+      growRate: 110,
+      layer: 'air',
+    });
+    for (let i = 0; i < worldCount; i++) {
+      const a = (i / worldCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+      const spd = 48 + Math.random() * 92;
+      const life = 0.45 + Math.random() * 0.35;
+      this.particles.push({
+        x: this.px + Math.cos(a) * 6,
+        y: this.py + Math.sin(a) * 6 - 4,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 22,
+        size: 3.2 + Math.random() * 2.8,
+        life,
+        maxLife: life,
+        color: palette[i % palette.length],
+        shape: i % 2 === 0 ? 'star' : 'xp_spark',
+        layer: 'air',
+      });
+    }
+    if (this.particles.length > MAX_PARTICLES) {
+      this.particles.splice(0, this.particles.length - MAX_PARTICLES);
+    }
+  }
+
+  private updateLevelUpLightFlash(dt: number): void {
+    const fx = this.levelUpFlashFx;
+    if (!fx) return;
+    fx.timer += dt;
+    for (const p of fx.particles) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      p.speed *= Math.exp(-p.drag * dt);
+      p.dist += p.speed * dt;
+    }
+    if (fx.timer >= fx.maxDuration) {
+      this.levelUpFlashFx = null;
     }
   }
 
@@ -14689,6 +16644,12 @@ export class DungeonWaveEngine {
         if (p.gravity !== undefined) {
           p.vy += p.gravity * dt;
         }
+        if (p.growRate !== undefined) {
+          p.size = Math.max(1, p.size + p.growRate * dt);
+        }
+        if (p.spin !== undefined) {
+          p.angle = (p.angle ?? 0) + p.spin * dt;
+        }
         p.x += p.vx * dt;
         p.y += p.vy * dt;
       }
@@ -14753,7 +16714,383 @@ export class DungeonWaveEngine {
     this.particles.push(p);
   }
 
-  private spawnCritBurst(x: number, y: number): void {
+  private getCurrentVisualZoneName(): string {
+    if (this.gameMode === 'arena' || this.gameMode === 'pvp') {
+      return 'Arena da Clareira';
+    }
+    if (this.gameMode === 'story') {
+      return this.getStoryChapter().mapName;
+    }
+    return getZoneForWave(this.wave).name;
+  }
+
+  private spawnFootstepDust(
+    x: number,
+    y: number,
+    dirX: number,
+    dirY: number,
+    scale = 1
+  ): void {
+    if (this.particles.length >= MAX_PARTICLES * 0.76) return;
+    const palette = getZoneDustPalette(this.getCurrentVisualZoneName());
+    const len = Math.hypot(dirX, dirY) || 1;
+    const nx = dirX / len;
+    const ny = dirY / len;
+    // Alternate left / right foot offset perpendicular to movement
+    this.walkStrideSign *= -1;
+    const perpX = -ny * this.walkStrideSign * (4.5 * scale);
+    const perpY = nx * this.walkStrideSign * (3.2 * scale);
+
+    const puffCount = this.reducedMotion ? 1 : scale > 1.15 ? 3 : 2;
+    for (let i = 0; i < puffCount; i++) {
+      const jitter = (Math.random() - 0.5) * 0.7;
+      const cosJ = Math.cos(jitter);
+      const sinJ = Math.sin(jitter);
+      const kickX = -(nx * cosJ - ny * sinJ);
+      const kickY = -(nx * sinJ + ny * cosJ);
+      const spd = (14 + Math.random() * 24) * scale;
+      const life = 0.28 + Math.random() * 0.18;
+      this.pushParticle({
+        x: x + perpX - nx * (4 + i * 2) + (Math.random() - 0.5) * 4,
+        y: y + perpY - ny * (2 + i * 1.5) + (Math.random() - 0.5) * 3,
+        vx: kickX * spd,
+        vy: kickY * spd - (5 + Math.random() * 7),
+        drag: 0.88,
+        growRate: 5.5 * scale,
+        size: (2.6 + Math.random() * 1.8) * scale,
+        life,
+        maxLife: life,
+        color: palette.colors[i % palette.colors.length],
+        outline: palette.outline,
+        shape: 'dust',
+        layer: 'ground',
+      });
+    }
+
+    // Subtle ember or stardust glint on volcanic/astral/storm ground
+    if (palette.emberAccent && !this.reducedMotion && Math.random() < 0.32) {
+      const life = 0.24 + Math.random() * 0.14;
+      this.pushParticle({
+        x: x + perpX,
+        y: y + perpY - 2,
+        vx: -nx * (18 + Math.random() * 24) + (Math.random() - 0.5) * 18,
+        vy: -ny * (14 + Math.random() * 18) - 22,
+        drag: 0.91,
+        gravity: -18,
+        size: 2.2 + Math.random() * 1.4,
+        life,
+        maxLife: life,
+        color: palette.emberAccent,
+        shape: 'spark',
+        layer: 'air',
+      });
+    }
+  }
+
+  private spawnDashDustBurst(x: number, y: number, dashVx: number, dashVy: number): void {
+    const palette = getZoneDustPalette(this.getCurrentVisualZoneName());
+    const len = Math.hypot(dashVx, dashVy) || 1;
+    const backX = -dashVx / len;
+    const backY = -dashVy / len;
+    const baseAngle = Math.atan2(backY, backX);
+
+    const puffCount = this.reducedMotion ? 3 : 7;
+    for (let i = 0; i < puffCount; i++) {
+      const spread = (i / Math.max(1, puffCount - 1) - 0.5) * 1.45;
+      const a = baseAngle + spread + (Math.random() - 0.5) * 0.2;
+      const spd = 38 + Math.random() * 58;
+      const life = 0.34 + Math.random() * 0.2;
+      this.pushParticle(
+        {
+          x: x + Math.cos(a) * 6,
+          y: y + 11 + Math.sin(a) * 4,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 8,
+          drag: 0.87,
+          growRate: 8.5,
+          size: 3.4 + Math.random() * 2.4,
+          life,
+          maxLife: life,
+          color: palette.colors[i % palette.colors.length],
+          outline: palette.outline,
+          shape: 'dust',
+          layer: 'ground',
+        },
+        false
+      );
+    }
+
+    const streakCount = this.reducedMotion ? 2 : 5;
+    const streakColor = this.isShinyRun ? '#FDE047' : '#E0F2FE';
+    for (let i = 0; i < streakCount; i++) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      const a = baseAngle + spread;
+      const spd = 120 + Math.random() * 110;
+      const life = 0.16 + Math.random() * 0.1;
+      this.pushParticle(
+        {
+          x: x + (Math.random() - 0.5) * 10,
+          y: y + 2 + (Math.random() - 0.5) * 10,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          drag: 0.86,
+          size: 2.6 + Math.random() * 1.6,
+          life,
+          maxLife: life,
+          color: i === 0 ? '#FFFFFF' : streakColor,
+          shape: 'spark_streak',
+          layer: 'air',
+        },
+        false
+      );
+    }
+  }
+
+  private spawnDashTrailParticle(x: number, y: number, dashVx: number, dashVy: number): void {
+    if (this.particles.length >= MAX_PARTICLES * 0.8) return;
+    const palette = getZoneDustPalette(this.getCurrentVisualZoneName());
+    const len = Math.hypot(dashVx, dashVy) || 1;
+    const backX = -dashVx / len;
+    const backY = -dashVy / len;
+
+    const life = 0.24 + Math.random() * 0.14;
+    this.pushParticle({
+      x: x + backX * 8 + (Math.random() - 0.5) * 8,
+      y: y + 11 + backY * 5 + (Math.random() - 0.5) * 5,
+      vx: backX * (26 + Math.random() * 28),
+      vy: backY * (26 + Math.random() * 28) - 6,
+      drag: 0.88,
+      growRate: 6.5,
+      size: 3.1 + Math.random() * 1.8,
+      life,
+      maxLife: life,
+      color: palette.colors[Math.floor(Math.random() * palette.colors.length)],
+      outline: palette.outline,
+      shape: 'dust',
+      layer: 'ground',
+    });
+
+    if (!this.reducedMotion) {
+      const sLife = 0.14 + Math.random() * 0.08;
+      this.pushParticle({
+        x: x + (Math.random() - 0.5) * 12,
+        y: y + (Math.random() - 0.5) * 12,
+        vx: backX * (95 + Math.random() * 85),
+        vy: backY * (95 + Math.random() * 85),
+        drag: 0.86,
+        size: 2.4 + Math.random() * 1.2,
+        life: sLife,
+        maxLife: sLife,
+        color: this.isShinyRun ? '#FEF08A' : '#BAE6FD',
+        shape: 'spark_streak',
+        layer: 'air',
+      });
+    }
+  }
+
+  private spawnImpactSparks(
+    x: number,
+    y: number,
+    knockVx: number,
+    knockVy: number,
+    hitColor: string,
+    effTier: 'super' | 'weak' | 'neutral',
+    isBoss: boolean
+  ): void {
+    const busy = this.particles.length > MAX_PARTICLES * 0.8;
+    if (busy && effTier !== 'super') return;
+
+    const baseCount =
+      effTier === 'super' ? (isBoss ? 8 : 6) : effTier === 'weak' ? 2 : isBoss ? 5 : 3;
+    const count = this.reducedMotion ? Math.max(1, Math.ceil(baseCount * 0.45)) : baseCount;
+    const hasDir = Math.hypot(knockVx, knockVy) > 12;
+    const baseAngle = hasDir ? Math.atan2(knockVy, knockVx) : Math.random() * Math.PI * 2;
+    const spreadArc = hasDir ? 1.55 : Math.PI * 2;
+
+    for (let i = 0; i < count; i++) {
+      const a = baseAngle + (Math.random() - 0.5) * spreadArc;
+      const spd = (effTier === 'super' ? 125 : 85) + Math.random() * (effTier === 'super' ? 125 : 85);
+      const life = (effTier === 'super' ? 0.22 : 0.16) + Math.random() * 0.11;
+      const col =
+        effTier === 'super'
+          ? i % 2 === 0
+            ? '#FEF08A'
+            : this.colorblindMode
+              ? '#38BDF8'
+              : '#FB923C'
+          : i === 0
+            ? '#FFFFFF'
+            : hitColor;
+      this.pushParticle(
+        {
+          x: x + (Math.random() - 0.5) * 6,
+          y: y + (Math.random() - 0.5) * 6,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 14,
+          drag: 0.87,
+          gravity: 165,
+          size: effTier === 'super' ? 3.2 + Math.random() * 1.8 : 2.3 + Math.random() * 1.4,
+          life,
+          maxLife: life,
+          color: col,
+          shape: 'spark_streak',
+          layer: 'air',
+        },
+        effTier === 'super'
+      );
+    }
+
+    if (effTier === 'super' && !busy) {
+      this.pushParticle({
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        size: 10,
+        life: 0.18,
+        maxLife: 0.18,
+        color: this.colorblindMode ? '#FACC15' : '#FDE047',
+        shape: 'ring',
+        layer: 'air',
+      });
+    }
+  }
+
+  private spawnKoBurst(
+    x: number,
+    y: number,
+    color: string,
+    isBoss: boolean,
+    isMegaBoss: boolean
+  ): void {
+    const palette = getZoneDustPalette(this.getCurrentVisualZoneName());
+    const dustCount = this.reducedMotion ? (isBoss ? 4 : 2) : isMegaBoss ? 12 : isBoss ? 8 : 4;
+    for (let i = 0; i < dustCount; i++) {
+      const a = (i / dustCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = (isBoss ? 55 : 32) + Math.random() * (isBoss ? 68 : 42);
+      const life = (isBoss ? 0.46 : 0.34) + Math.random() * 0.2;
+      this.pushParticle(
+        {
+          x: x + Math.cos(a) * 6,
+          y: y + 6 + Math.sin(a) * 4,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 12,
+          drag: 0.88,
+          growRate: isBoss ? 11 : 7,
+          size: (isBoss ? 5.2 : 3.6) + Math.random() * 2.2,
+          life,
+          maxLife: life,
+          color: i % 2 === 0 ? palette.colors[0] : '#F8FAFC',
+          outline: palette.outline,
+          shape: 'dust',
+          layer: 'ground',
+        },
+        isBoss
+      );
+    }
+
+    const streakCount = this.reducedMotion ? (isBoss ? 5 : 3) : isMegaBoss ? 16 : isBoss ? 12 : 6;
+    for (let i = 0; i < streakCount; i++) {
+      const a = (i / streakCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = (isBoss ? 140 : 88) + Math.random() * (isBoss ? 140 : 95);
+      const life = 0.24 + Math.random() * 0.18;
+      this.pushParticle(
+        {
+          x,
+          y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 18,
+          drag: 0.88,
+          gravity: 140,
+          size: (isBoss ? 4.2 : 3.0) + Math.random() * 1.8,
+          life,
+          maxLife: life,
+          color: i % 3 === 0 ? '#FFFFFF' : color,
+          shape: i % 4 === 0 ? 'star' : 'spark_streak',
+          layer: 'air',
+        },
+        isBoss
+      );
+    }
+  }
+
+  private spawnPlayerHitParticles(
+    x: number,
+    y: number,
+    absorbedArmor: number,
+    brokeArmor: boolean,
+    remainingHpDmg: number,
+    isSuperEff: boolean
+  ): void {
+    if (absorbedArmor > 0) {
+      const shardCount = this.reducedMotion ? 3 : brokeArmor ? 10 : 6;
+      for (let i = 0; i < shardCount; i++) {
+        const a = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+        const spd = (brokeArmor ? 110 : 72) + Math.random() * 90;
+        const life = 0.3 + Math.random() * 0.18;
+        this.pushParticle(
+          {
+            x,
+            y,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 26,
+            drag: 0.9,
+            gravity: 210,
+            angle: Math.random() * Math.PI * 2,
+            spin: (Math.random() - 0.5) * 14,
+            size: brokeArmor ? 4.6 + Math.random() * 2.2 : 3.4 + Math.random() * 1.6,
+            life,
+            maxLife: life,
+            color: i % 2 === 0 ? '#7DD3FC' : '#E2E8F0',
+            shape: 'shard',
+            layer: 'air',
+          },
+          true
+        );
+      }
+    }
+
+    if (remainingHpDmg > 0) {
+      const count = this.reducedMotion ? 4 : isSuperEff ? 11 : 7;
+      const hitPalette = this.colorblindMode
+        ? isSuperEff
+          ? ['#FEF08A', '#FACC15', '#FB923C']
+          : ['#FB923C', '#FDBA74', '#FFFFFF']
+        : isSuperEff
+          ? ['#FFFFFF', '#FDA4AF', '#FB7185', '#FACC15']
+          : ['#FCA5A5', '#F87171', '#FB923C'];
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+        const spd = (isSuperEff ? 125 : 90) + Math.random() * 110;
+        const life = 0.22 + Math.random() * 0.14;
+        this.pushParticle(
+          {
+            x,
+            y,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd - 16,
+            drag: 0.87,
+            gravity: 190,
+            size: (isSuperEff ? 3.8 : 3.0) + Math.random() * 1.6,
+            life,
+            maxLife: life,
+            color: hitPalette[i % hitPalette.length],
+            shape: 'spark_streak',
+            layer: 'air',
+          },
+          true
+        );
+      }
+    }
+  }
+
+  private spawnCritBurst(
+    x: number,
+    y: number,
+    knockVx = 0,
+    knockVy = 0,
+    isSuperEff = false
+  ): void {
     // Central 8-ray GBA golden starburst
     this.pushParticle(
       {
@@ -14761,11 +17098,12 @@ export class DungeonWaveEngine {
         y,
         vx: 0,
         vy: 0,
-        size: 19,
-        life: 0.24,
-        maxLife: 0.24,
+        size: isSuperEff ? 23 : 19,
+        life: 0.25,
+        maxLife: 0.25,
         color: '#FACC15',
         shape: 'crit_star',
+        layer: 'air',
       },
       true
     );
@@ -14778,12 +17116,13 @@ export class DungeonWaveEngine {
         y,
         vx: 0,
         vy: 0,
-        size: 25,
+        size: isSuperEff ? 28 : 25,
         angle: baseAngle + 0.68,
         life: 0.19,
         maxLife: 0.19,
         color: '#FEF9C3',
         shape: 'slash',
+        layer: 'air',
       },
       true
     );
@@ -14793,12 +17132,13 @@ export class DungeonWaveEngine {
         y,
         vx: 0,
         vy: 0,
-        size: 23,
+        size: isSuperEff ? 26 : 23,
         angle: baseAngle - 0.68,
         life: 0.19,
         maxLife: 0.19,
         color: '#FACC15',
         shape: 'slash',
+        layer: 'air',
       },
       true
     );
@@ -14813,31 +17153,45 @@ export class DungeonWaveEngine {
         size: 12,
         life: 0.22,
         maxLife: 0.22,
-        color: '#FACC15',
+        color: isSuperEff && this.colorblindMode ? '#38BDF8' : '#FACC15',
         shape: 'ring',
+        layer: 'air',
       },
       true
     );
 
-    // High-velocity faceted sparks with snap drag
-    const sparkCount = this.reducedMotion ? 5 : 11;
-    const palette = ['#FFFFFF', '#FEF08A', '#FACC15', '#FB923C'];
-    for (let i = 0; i < sparkCount; i++) {
-      const a = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-      const spd = 125 + Math.random() * 140;
-      const life = 0.26 + Math.random() * 0.16;
+    // High-velocity directional metallic spark streaks with gravity arc
+    const hasDir = Math.hypot(knockVx, knockVy) > 10;
+    const impactAngle = hasDir ? Math.atan2(knockVy, knockVx) : 0;
+    const streakCount = this.reducedMotion ? 5 : isSuperEff ? 14 : 10;
+    const palette = this.colorblindMode
+      ? ['#FFFFFF', '#FEF08A', '#FACC15', '#38BDF8']
+      : isSuperEff
+        ? ['#FFFFFF', '#FEF08A', '#FACC15', '#FB923C', '#38BDF8']
+        : ['#FFFFFF', '#FEF08A', '#FACC15', '#FB923C'];
+
+    for (let i = 0; i < streakCount; i++) {
+      // Bias half the streaks along the impact cone and scatter the rest 360°
+      const a =
+        hasDir && i < Math.ceil(streakCount * 0.55)
+          ? impactAngle + (Math.random() - 0.5) * 1.35
+          : (i / streakCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = (isSuperEff ? 165 : 140) + Math.random() * 175;
+      const life = 0.25 + Math.random() * 0.18;
       this.pushParticle(
         {
-          x,
-          y,
+          x: x + (Math.random() - 0.5) * 4,
+          y: y + (Math.random() - 0.5) * 4,
           vx: Math.cos(a) * spd,
-          vy: Math.sin(a) * spd,
-          drag: 0.86,
-          size: 3.5 + Math.random() * 3,
+          vy: Math.sin(a) * spd - 24,
+          drag: 0.87,
+          gravity: 230,
+          size: 3.4 + Math.random() * 2.4,
           life,
           maxLife: life,
           color: palette[i % palette.length],
-          shape: i % 3 === 0 ? 'star' : 'spark',
+          shape: i % 4 === 0 ? 'star' : 'spark_streak',
+          layer: 'air',
         },
         true
       );
@@ -15074,6 +17428,7 @@ export class DungeonWaveEngine {
     color: string,
     scale = 1
   ): void {
+    const localizedText = translateGameText(text, this.language);
     if (this.damageNumbers.length >= MAX_DAMAGE_NUMBERS) {
       if (scale <= 1.0) return;
       // Replace the oldest expiring damage number for important crits/banners
@@ -15088,7 +17443,7 @@ export class DungeonWaveEngine {
       this.damageNumbers[oldestIdx] = {
         x,
         y,
-        text,
+        text: localizedText,
         color,
         life: 0.65,
         maxLife: 0.65,
@@ -15099,7 +17454,7 @@ export class DungeonWaveEngine {
     this.damageNumbers.push({
       x,
       y,
-      text,
+      text: localizedText,
       color,
       life: 0.65,
       maxLife: 0.65,
@@ -15118,10 +17473,38 @@ export class DungeonWaveEngine {
     this.shakeTimer = Math.max(this.shakeTimer, duration);
   }
 
+  private triggerDamageScreenFeedback(
+    hpDamage: number,
+    isSuperEffective: boolean,
+    isSubtle = false
+  ): void {
+    const ratio = Math.min(1, hpDamage / Math.max(1, this.maxHp * 0.32));
+    const baseIntensity = isSubtle
+      ? 0.42 + ratio * 0.25
+      : isSuperEffective
+        ? Math.min(1, 0.8 + ratio * 0.2)
+        : Math.min(0.92, 0.56 + ratio * 0.36);
+    const dur = isSubtle ? 0.22 : isSuperEffective ? 0.36 : 0.29;
+    this.playerDamageFlashMax =
+      this.playerDamageFlashTimer > 0 ? Math.max(this.playerDamageFlashMax, dur) : dur;
+    this.playerDamageFlashTimer = Math.max(this.playerDamageFlashTimer, dur);
+    this.playerDamageFlashIntensity = Math.max(this.playerDamageFlashIntensity, baseIntensity);
+
+    const shakeAmp = isSubtle
+      ? 2.8 + ratio * 2.0
+      : isSuperEffective
+        ? 8.8 + ratio * 2.2
+        : 6.8 + ratio * 2.0;
+    const shakeDur = isSubtle ? 0.12 : isSuperEffective ? 0.23 : 0.18;
+    this.triggerShake(shakeAmp, shakeDur);
+  }
+
   private finishRun(endReason: 'defeat' | 'victory' | 'extracted' = 'defeat'): void {
     if (this.state === 'GAME_OVER') return;
     this.state = 'GAME_OVER';
     this.clearScreenShake();
+    this.playerDamageFlashTimer = 0;
+    this.playerDamageFlashIntensity = 0;
     this.joyPointerId = null;
     this.joyVecX = 0;
     this.joyVecY = 0;
@@ -15131,6 +17514,13 @@ export class DungeonWaveEngine {
     this.aimJoyMag = 0;
     this.isMouseFiring = false;
     this.keys.clear();
+    this.waveTransition = null;
+    this.levelUpFlashFx = null;
+    this.activeStoryTerrainEffect = null;
+    this.storyTerrainTickAccum = 0;
+    this.storyTerrainVfxAccum = 0;
+    this.storyTerrainCalloutCooldown = 0;
+    this.storyTerrainEnemyTickAccum = 0;
     if (endReason === 'victory' || endReason === 'extracted') {
       soundEngine.playWaveClear();
     } else {
@@ -15164,8 +17554,11 @@ export class DungeonWaveEngine {
 
     const currentStoryChapter =
       this.gameMode === 'story' ? this.getStoryChapter() : null;
+    const diffCfg = this.getActiveDifficultyConfig();
     this.callbacks.onRunOver({
       mode: this.gameMode,
+      difficulty: diffCfg.id,
+      scoreMultiplier: diffCfg.scoreMult,
       starterId: this.starter.id,
       isShiny: this.isShinyRun,
       pokemonType: this.starter.pokemonType,
@@ -15375,6 +17768,8 @@ export class DungeonWaveEngine {
       xpToNext: this.xpToNext,
       level: this.level,
       score: this.computeScore(),
+      difficulty: this.getActiveDifficultyConfig().id,
+      scoreMultiplier: this.getActiveDifficultyConfig().scoreMult,
       wave:
         this.gameMode === 'pvp'
           ? this.pvpRound
@@ -15434,7 +17829,7 @@ export class DungeonWaveEngine {
         !this.pvpEliminated &&
         !this.isPvpIntermission(),
       superActiveRatio,
-      playerStatuses: this.playerBurnTimer > 0 ? ['brn'] : [],
+      playerStatuses: this.getActivePlayerStatusIds(),
       bosses: activeBosses,
       buildSlots,
       attributeSlots,
@@ -15456,6 +17851,18 @@ export class DungeonWaveEngine {
         this.gameMode === 'pvp' ? this.pvpIntermissionText : undefined,
       pvpStandings,
       story: storyInfo,
+      storyTerrainBadge:
+        this.gameMode === 'story' && this.activeStoryTerrainEffect
+          ? {
+              text: this.activeStoryTerrainEffect.hudBadge,
+              tone: this.activeStoryTerrainEffect.hudTone,
+            }
+          : undefined,
+      skillTreePoints: this.gameMode === 'skill_tree' ? this.skillTreePoints : undefined,
+      skillTreeUnlockedCount:
+        this.gameMode === 'skill_tree'
+          ? countUnlockedSkillTreeRanks(this.skillTreeRanks)
+          : undefined,
       specialStatusBadge: this.computeSpecialStatusBadge(),
     });
   }
@@ -15597,7 +18004,11 @@ export class DungeonWaveEngine {
       this.ambientTime,
       this.reducedMotion
     );
-    if (this.gameMode === 'dungeon') {
+    if (
+      this.gameMode === 'dungeon' ||
+      this.gameMode === 'skill_tree' ||
+      this.gameMode === 'story'
+    ) {
       this.drawMistLayer(wCtx, 'ground', activeCamX, activeCamY, worldW, worldH, zoneName);
     }
 
@@ -15678,22 +18089,25 @@ export class DungeonWaveEngine {
     ) {
       const { range, halfArc } = this.getMeleeGeometry(this.moveLevels.primary);
       const isSwinging = this.isMouseFiring || this.aimJoyPointerId !== null;
+      const effSt = this.getEffectiveStarter();
       const coneColor =
-        this.starter.id === 'aegislash'
+        effSt.id === 'aegislash'
           ? this.isShinyRun
             ? '#F43F5E'
             : '#EAB308'
-          : this.starter.id === 'sandile'
+          : effSt.id === 'sandile'
             ? this.isShinyRun
               ? '#FACC15'
               : '#D97706'
-            : this.starter.id === 'ceruledge'
+            : effSt.id === 'ceruledge'
               ? this.isShinyRun
                 ? '#F43F5E'
                 : '#A855F7'
-              : this.isShinyRun
-                ? '#FCA5A5'
-                : '#A3E635';
+              : effSt.id === 'scyther'
+                ? this.isShinyRun
+                  ? '#FCA5A5'
+                  : '#A3E635'
+                : effSt.typeColor;
       drawGbaMeleeAimCone(
         wCtx,
         this.px,
@@ -15716,6 +18130,7 @@ export class DungeonWaveEngine {
     }
 
     this.drawPickups(wCtx, visMinX, visMaxX, visMinY, visMaxY);
+    this.drawParticles(wCtx, visMinX, visMaxX, visMinY, visMaxY, 'ground');
 
     for (const g of this.dashGhosts) {
       wCtx.save();
@@ -15842,7 +18257,7 @@ export class DungeonWaveEngine {
 
     this.drawProjectiles(wCtx, visMinX, visMaxX, visMinY, visMaxY);
     this.drawEnemyProjectiles(wCtx, visMinX, visMaxX, visMinY, visMaxY);
-    this.drawParticles(wCtx, visMinX, visMaxX, visMinY, visMaxY);
+    this.drawParticles(wCtx, visMinX, visMaxX, visMinY, visMaxY, 'air');
     for (const eff of this.activeSupers) {
       drawSuperEffectOver(wCtx, eff, this.px, this.py, this.ambientTime);
     }
@@ -15859,7 +18274,11 @@ export class DungeonWaveEngine {
         drawSuperEffectOver(wCtx, eff, ally.x, ally.y, this.ambientTime);
       }
     }
-    if (this.gameMode === 'dungeon') {
+    if (
+      this.gameMode === 'dungeon' ||
+      this.gameMode === 'skill_tree' ||
+      this.gameMode === 'story'
+    ) {
       this.drawMistLayer(wCtx, 'canopy', activeCamX, activeCamY, worldW, worldH, zoneName);
     }
 
@@ -15880,6 +18299,9 @@ export class DungeonWaveEngine {
 
     wCtx.restore();
 
+    // Global zone-reactive weather & atmosphere (dynamic fog, fine rain, snow, embers, sand gusts, aurora)
+    this.globalEnv.render(wCtx, w, h, this.reducedMotion);
+
     // Cached radial vignette gradient (only rebuilt on resize)
     if (!this.vignetteCacheGrad || this.vignetteCacheW !== w || this.vignetteCacheH !== h) {
       const vig = wCtx.createRadialGradient(
@@ -15898,6 +18320,10 @@ export class DungeonWaveEngine {
     }
     wCtx.fillStyle = this.vignetteCacheGrad;
     wCtx.fillRect(0, 0, w, h);
+
+    if (this.state === 'PLAYING') {
+      this.drawPlayerDamageFeedback(wCtx, w, h);
+    }
 
     wCtx.save();
     wCtx.translate(w * 0.5 + sx, h * 0.5 + sy);
@@ -15928,6 +18354,14 @@ export class DungeonWaveEngine {
       this.drawSuperActivationOverlay(wCtx, w, h, activeCamX, activeCamY, zoom);
     }
 
+    if (this.waveTransition && this.state === 'PLAYING') {
+      this.drawWaveTransitionOverlay(wCtx, w, h);
+    }
+
+    if (this.levelUpFlashFx && this.state !== 'GAME_OVER') {
+      this.drawLevelUpLightFlash(wCtx, w, h);
+    }
+
     if (this.state === 'PLAYING') {
       if (this.touchMode) {
         this.drawMobileDualJoysticks(wCtx, w, h);
@@ -15937,6 +18371,251 @@ export class DungeonWaveEngine {
     }
 
     wCtx.restore();
+  }
+
+  private drawWaveTransitionOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number
+  ): void {
+    const wt = this.waveTransition;
+    if (!wt) return;
+
+    const rawProgress =
+      wt.phase === 'fade_out'
+        ? Math.min(1, Math.max(0, wt.timer / Math.max(0.01, wt.fadeOutDur)))
+        : 1 - Math.min(1, Math.max(0, wt.timer / Math.max(0.01, wt.fadeInDur)));
+
+    // Smoothstep cubic easing for silky fade out / fade in
+    const eased = rawProgress * rawProgress * (3 - 2 * rawProgress);
+    const alpha = eased * wt.peakAlpha;
+    if (alpha <= 0.004) return;
+
+    ctx.save();
+    // Deep zone-matched base fade veil
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = wt.groutColor;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle atmospheric radial rim glow in the upcoming zone's accent hue
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = Math.max(w, h) * 0.72;
+    const innerR = Math.min(w, h) * (wt.zoneChanged ? 0.14 : 0.24);
+    const rimGrad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+    rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rimGrad.addColorStop(1, wt.accentColor);
+    ctx.globalAlpha = alpha * (wt.zoneChanged ? 0.3 : 0.18);
+    ctx.fillStyle = rimGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  private drawLevelUpLightFlash(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number
+  ): void {
+    const fx = this.levelUpFlashFx;
+    if (!fx) return;
+
+    const elapsed = fx.timer;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const minDim = Math.min(w, h);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Centered golden-white radiant flash bloom
+    const flashDur = this.reducedMotion ? 0.46 : 0.54;
+    if (elapsed < flashDur) {
+      const ft = elapsed / flashDur;
+      const rise = Math.min(1, elapsed / 0.065);
+      const decay = Math.pow(1 - ft, 1.85);
+      const strength = rise * decay * (this.reducedMotion ? 0.35 : 0.68);
+      const bloomR = Math.max(200, minDim * (0.46 + ft * 0.32));
+
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${(strength * 0.96).toFixed(3)})`);
+      grad.addColorStop(0.24, `rgba(254, 249, 195, ${(strength * 0.72).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(250, 204, 21, ${(strength * 0.34).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Expanding luminous halo ring from screen center
+    const ringDur = this.reducedMotion ? 0.42 : 0.62;
+    if (elapsed < ringDur) {
+      const pt = elapsed / ringDur;
+      const easeOut = 1 - Math.pow(1 - pt, 3);
+      const ringR = 12 + easeOut * minDim * (this.reducedMotion ? 0.34 : 0.54);
+      const ringAlpha = Math.pow(1 - pt, 1.55) * (this.reducedMotion ? 0.4 : 0.8);
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(254, 249, 195, ${ringAlpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, (1 - pt) * 6.5);
+      ctx.stroke();
+    }
+
+    // Radiating light particles centered on screen
+    for (const p of fx.particles) {
+      if (p.life <= 0) continue;
+      const lifeRatio = Math.max(0, p.life / p.maxLife);
+      const age = p.maxLife - p.life;
+      const twinkle = this.reducedMotion
+        ? 0.85
+        : 0.68 + 0.32 * Math.sin(elapsed * 14 + p.twinklePhase);
+      const alpha = Math.min(1, age / 0.05) * Math.pow(lifeRatio, 1.15) * twinkle;
+      const px = cx + Math.cos(p.angle) * p.dist;
+      const py = cy + Math.sin(p.angle) * p.dist + p.driftY * age;
+
+      ctx.globalAlpha = Math.min(1, alpha);
+      if (p.kind === 'star') {
+        const outerR = p.size * (0.55 + 0.45 * lifeRatio);
+        const innerR = outerR * 0.32;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(elapsed * 2 + p.twinklePhase);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const a = (i * Math.PI) / 4;
+          const sx = Math.cos(a) * r;
+          const sy = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else if (p.kind === 'streak') {
+        const tailLen = Math.max(5, Math.min(24, p.speed * 0.06));
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1.2, p.size * lifeRatio);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px - Math.cos(p.angle) * tailLen, py - Math.sin(p.angle) * tailLen);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      } else {
+        const r = p.size * (0.5 + 0.5 * lifeRatio);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawPlayerDamageFeedback(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number
+  ): void {
+    const hpRatio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+    const showLowHpPulse =
+      this.hp > 0 && hpRatio <= 0.28 && !this.coopDowned && !this.pvpEliminated;
+    const hasHitFlash = this.playerDamageFlashTimer > 0 && this.playerDamageFlashIntensity > 0;
+    if (!hasHitFlash && !showLowHpPulse) return;
+
+    const maxRadius = Math.max(w, h) * 0.74;
+    const innerRadius = Math.min(w, h) * 0.28;
+
+    ctx.save();
+
+    // Persistent perimeter pulse when critically low on HP (amber-orange + dashed yellow cue in colorblind mode)
+    if (showLowHpPulse) {
+      const dangerSeverity = Math.min(1, Math.max(0, (0.28 - hpRatio) / 0.28));
+      const pulse = this.reducedMotion
+        ? 0.55
+        : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(this.ambientTime * 5.4));
+      const lowAlpha = (0.14 + dangerSeverity * 0.2) * pulse;
+      const lowGrad = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        innerRadius * 1.05,
+        w * 0.5,
+        h * 0.5,
+        maxRadius
+      );
+      if (this.colorblindMode) {
+        lowGrad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+        lowGrad.addColorStop(0.65, 'rgba(249, 115, 22, 0)');
+        lowGrad.addColorStop(1, `rgba(249, 115, 22, ${(lowAlpha * 1.12).toFixed(3)})`);
+      } else {
+        lowGrad.addColorStop(0, 'rgba(185, 28, 28, 0)');
+        lowGrad.addColorStop(0.65, 'rgba(185, 28, 28, 0)');
+        lowGrad.addColorStop(1, `rgba(220, 38, 38, ${lowAlpha.toFixed(3)})`);
+      }
+      ctx.fillStyle = lowGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      if (this.colorblindMode) {
+        ctx.strokeStyle = `rgba(254, 240, 138, ${(lowAlpha * 1.45).toFixed(3)})`;
+        ctx.lineWidth = Math.max(3, Math.min(6, Math.min(w, h) * 0.008));
+        ctx.setLineDash([14, 10]);
+        ctx.strokeRect(3, 3, w - 6, h - 6);
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Immediate flash + edge vignette on taking damage
+    if (hasHitFlash) {
+      const t = Math.min(
+        1,
+        Math.max(0, this.playerDamageFlashTimer / Math.max(0.01, this.playerDamageFlashMax))
+      );
+      const ease = t * t;
+      const motionScale = this.reducedMotion ? 0.72 : 1;
+      const strength = ease * this.playerDamageFlashIntensity * motionScale;
+
+      // Subtle full-screen tint
+      ctx.fillStyle = this.colorblindMode
+        ? `rgba(249, 115, 22, ${(strength * 0.17).toFixed(3)})`
+        : `rgba(220, 38, 38, ${(strength * 0.16).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+
+      // Strong edge vignette framing danger
+      const hitGrad = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        innerRadius,
+        w * 0.5,
+        h * 0.5,
+        maxRadius
+      );
+      if (this.colorblindMode) {
+        hitGrad.addColorStop(0, 'rgba(251, 146, 60, 0)');
+        hitGrad.addColorStop(0.55, `rgba(249, 115, 22, ${(strength * 0.14).toFixed(3)})`);
+        hitGrad.addColorStop(1, `rgba(234, 88, 12, ${(strength * 0.64).toFixed(3)})`);
+      } else {
+        hitGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+        hitGrad.addColorStop(0.55, `rgba(220, 38, 38, ${(strength * 0.12).toFixed(3)})`);
+        hitGrad.addColorStop(1, `rgba(185, 28, 28, ${(strength * 0.58).toFixed(3)})`);
+      }
+      ctx.fillStyle = hitGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Crisp inner alert edge glow (bold dashed yellow-white frame in colorblind mode)
+      if (this.colorblindMode) {
+        ctx.strokeStyle = `rgba(254, 240, 138, ${(strength * 0.82).toFixed(3)})`;
+        ctx.lineWidth = Math.max(4, Math.min(9, Math.min(w, h) * 0.014));
+        ctx.setLineDash([16, 10]);
+        ctx.strokeRect(3, 3, w - 6, h - 6);
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(strength * 0.45).toFixed(3)})`;
+        ctx.lineWidth = Math.max(3, Math.min(8, Math.min(w, h) * 0.012));
+        ctx.strokeRect(2, 2, w - 4, h - 4);
+      }
+    }
+
+    ctx.restore();
   }
 
   private triggerSuperActivationFx(
@@ -16588,6 +19267,26 @@ export class DungeonWaveEngine {
       ctx.restore();
     }
 
+    // Subtle under-foot elemental ring when standing on an interactive Story Mode terrain
+    if (this.gameMode === 'story' && this.activeStoryTerrainEffect) {
+      const eff = this.activeStoryTerrainEffect;
+      const pulse = this.reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(this.ambientTime * 6.4);
+      const ringColor =
+        eff.hudTone === 'danger'
+          ? '#FB7185'
+          : eff.hudTone === 'boost'
+            ? '#34D399'
+            : eff.accentColor;
+      ctx.save();
+      ctx.strokeStyle = ringColor;
+      ctx.globalAlpha = eff.hudTone === 'danger' ? 0.55 + pulse * 0.35 : 0.38 + pulse * 0.25;
+      ctx.lineWidth = eff.hudTone === 'danger' ? 2.6 : 2.0;
+      ctx.beginPath();
+      ctx.ellipse(this.px, this.py + 12, 20 + pulse * 3, 11 + pulse * 1.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // While submerged/vanished (Gengar Shadow Dive, Garchomp Burrow, Giratina Distortion World)
     if (this.isPlayerShadowDiving() || this.garchompBurrowTimer > 0 || this.giratinaVanishTimer > 0) {
       if (this.garchompBurrowTimer > 0) {
@@ -16609,7 +19308,7 @@ export class DungeonWaveEngine {
       const hpRatio = Math.max(0, Math.min(1, this.hp / this.maxHp));
       ctx.fillStyle = 'rgba(8, 15, 18, 0.8)';
       ctx.fillRect(this.px - barW / 2, this.py + 24, barW, 4.5);
-      ctx.fillStyle = hpRatio > 0.4 ? '#10B981' : hpRatio > 0.2 ? '#F59E0B' : '#EF4444';
+      ctx.fillStyle = this.getHpBarColor(hpRatio);
       ctx.fillRect(this.px - barW / 2 + 0.5, this.py + 24.5, (barW - 1) * hpRatio, 3.5);
       return;
     }
@@ -16839,17 +19538,26 @@ export class DungeonWaveEngine {
       ctx.restore();
     }
 
-    if (this.playerBurnTimer > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.24)';
-      ctx.beginPath();
-      ctx.ellipse(this.px, this.py + 13, 21, 10, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      ctx.restore();
-      drawGbaCanvasStatusBadges(ctx, this.px, this.py - 32, ['brn']);
+    const activePlayerStatuses = this.getActivePlayerStatusVisuals();
+    if (activePlayerStatuses.length > 0) {
+      drawGbaPlayerStatusAura(
+        ctx,
+        drawPx,
+        drawPy,
+        activePlayerStatuses,
+        this.ambientTime,
+        this.reducedMotion
+      );
+      const overheadY =
+        drawPy - (this.activeSkinCategory === 'gigantamax' ? 40 : 32);
+      drawGbaPlayerStatusIndicators(
+        ctx,
+        drawPx,
+        overheadY,
+        activePlayerStatuses,
+        this.ambientTime,
+        this.reducedMotion
+      );
     }
 
     const barW = 36;
@@ -16865,7 +19573,7 @@ export class DungeonWaveEngine {
     }
     ctx.fillStyle = 'rgba(8, 15, 18, 0.85)';
     ctx.fillRect(this.px - barW / 2, this.py + 24, barW, 4.5);
-    ctx.fillStyle = hpRatio > 0.4 ? '#10B981' : hpRatio > 0.2 ? '#F59E0B' : '#EF4444';
+    ctx.fillStyle = this.getHpBarColor(hpRatio);
     ctx.fillRect(this.px - barW / 2 + 0.5, this.py + 24.5, (barW - 1) * hpRatio, 3.5);
 
     // Brawl Stars-style Segmented Ammo Bar in PvP (3 default, Cubone = 1, Ralts = 2, Bulbasaur = 4)
@@ -16957,15 +19665,14 @@ export class DungeonWaveEngine {
     w: number,
     h: number
   ): void {
-    const outerR = 48;
-    const knobR = 21;
-
     // 1) LEFT JOYSTICK — MOVEMENT (Brawl Stars Blue Pad)
+    const moveHome = this.getMoveJoystickHome(w, h);
+    const moveScale = moveHome.scale;
+    const moveOuterR = 48 * moveScale;
+    const moveKnobR = 21 * moveScale;
     const moveActive = this.joyPointerId !== null;
-    const moveBaseX = moveActive
-      ? this.joyOriginX
-      : Math.max(74, Math.min(104, w * 0.19));
-    const moveBaseY = moveActive ? this.joyOriginY : h - 94;
+    const moveBaseX = moveActive ? this.joyOriginX : moveHome.x;
+    const moveBaseY = moveActive ? this.joyOriginY : moveHome.y;
     const moveKnobX = moveActive ? this.joyCurrX : moveBaseX;
     const moveKnobY = moveActive ? this.joyCurrY : moveBaseY;
 
@@ -16975,9 +19682,9 @@ export class DungeonWaveEngine {
     ctx.strokeStyle = moveActive
       ? 'rgba(56, 189, 248, 0.85)'
       : 'rgba(148, 163, 184, 0.45)';
-    ctx.lineWidth = moveActive ? 2.5 : 2;
+    ctx.lineWidth = (moveActive ? 2.5 : 2) * Math.max(0.85, moveScale);
     ctx.beginPath();
-    ctx.arc(moveBaseX, moveBaseY, outerR, 0, Math.PI * 2);
+    ctx.arc(moveBaseX, moveBaseY, moveOuterR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
@@ -16992,10 +19699,10 @@ export class DungeonWaveEngine {
       [-1, 0],
     ];
     for (const [dx, dy] of mDirs) {
-      const tx = moveBaseX + dx * (outerR - 9);
-      const ty = moveBaseY + dy * (outerR - 9);
+      const tx = moveBaseX + dx * (moveOuterR - 9 * moveScale);
+      const ty = moveBaseY + dy * (moveOuterR - 9 * moveScale);
       ctx.beginPath();
-      ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 2.2 * moveScale, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -17004,63 +19711,76 @@ export class DungeonWaveEngine {
       ? 'rgba(14, 165, 233, 0.88)'
       : 'rgba(56, 189, 248, 0.52)';
     ctx.strokeStyle = moveActive ? '#E0F2FE' : 'rgba(224, 242, 254, 0.7)';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.2 * Math.max(0.85, moveScale);
     ctx.beginPath();
-    ctx.arc(moveKnobX, moveKnobY, knobR, 0, Math.PI * 2);
+    ctx.arc(moveKnobX, moveKnobY, moveKnobR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Crisp 4-way cross inside movement knob
+    const crossArm = 6 * moveScale;
     ctx.strokeStyle = '#F0F9FF';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2 * Math.max(0.85, moveScale);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(moveKnobX - 6, moveKnobY);
-    ctx.lineTo(moveKnobX + 6, moveKnobY);
-    ctx.moveTo(moveKnobX, moveKnobY - 6);
-    ctx.lineTo(moveKnobX, moveKnobY + 6);
+    ctx.moveTo(moveKnobX - crossArm, moveKnobY);
+    ctx.lineTo(moveKnobX + crossArm, moveKnobY);
+    ctx.moveTo(moveKnobX, moveKnobY - crossArm);
+    ctx.lineTo(moveKnobX, moveKnobY + crossArm);
     ctx.stroke();
 
     if (!moveActive) {
-      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.font = `700 ${Math.max(8, Math.round(9 * moveScale))}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
-      ctx.fillText('ANDAR', moveBaseX, moveBaseY + outerR + 13);
+      ctx.fillText(
+        translateGameText('ANDAR', this.language),
+        moveBaseX,
+        moveBaseY + moveOuterR + 13 * moveScale
+      );
     }
     ctx.restore();
 
     // 2) RIGHT JOYSTICK — AIM & FIRE (Brawl Stars Red Attack Pad)
+    const aimHome = this.getAimJoystickHome(w, h);
+    const aimScale = aimHome.scale;
+    const aimOuterR = 48 * aimScale;
+    const aimKnobR = 21 * aimScale;
     const aimActive = this.aimJoyPointerId !== null;
-    const aimBaseX = aimActive
-      ? this.aimJoyOriginX
-      : Math.min(w - 74, Math.max(w - 104, w * 0.81));
-    const aimBaseY = aimActive ? this.aimJoyOriginY : h - 94;
+    const aimBaseX = aimActive ? this.aimJoyOriginX : aimHome.x;
+    const aimBaseY = aimActive ? this.aimJoyOriginY : aimHome.y;
     const aimKnobX = aimActive ? this.aimJoyCurrX : aimBaseX;
     const aimKnobY = aimActive ? this.aimJoyCurrY : aimBaseY;
 
     ctx.save();
     ctx.globalAlpha = (aimActive ? 0.95 : 0.6) * this.hudOpacity;
     ctx.fillStyle = aimActive
-      ? 'rgba(38, 12, 20, 0.48)'
+      ? this.colorblindMode
+        ? 'rgba(46, 22, 8, 0.52)'
+        : 'rgba(38, 12, 20, 0.48)'
       : 'rgba(11, 22, 26, 0.42)';
     ctx.strokeStyle = aimActive
-      ? 'rgba(251, 113, 133, 0.92)'
-      : 'rgba(244, 63, 94, 0.52)';
-    ctx.lineWidth = aimActive ? 2.6 : 2;
+      ? this.colorblindMode
+        ? 'rgba(251, 146, 60, 0.95)'
+        : 'rgba(251, 113, 133, 0.92)'
+      : this.colorblindMode
+        ? 'rgba(249, 115, 22, 0.62)'
+        : 'rgba(244, 63, 94, 0.52)';
+    ctx.lineWidth = (aimActive ? 2.6 : 2) * Math.max(0.85, aimScale);
     ctx.beginPath();
-    ctx.arc(aimBaseX, aimBaseY, outerR, 0, Math.PI * 2);
+    ctx.arc(aimBaseX, aimBaseY, aimOuterR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Directional arc highlight on right attack ring while aiming
     if (aimActive && this.aimJoyMag > 0.14) {
       ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.2 * Math.max(0.85, aimScale);
       ctx.beginPath();
       ctx.arc(
         aimBaseX,
         aimBaseY,
-        outerR,
+        aimOuterR,
         this.aimAngle - 0.45,
         this.aimAngle + 0.45
       );
@@ -17068,37 +19788,54 @@ export class DungeonWaveEngine {
     }
 
     // Right attack thumb knob (pulses subtly with aimRecoil on shots)
-    const fireKnobR = knobR + 1 + (aimActive ? this.aimRecoil * 2 : 0);
+    const fireKnobR = aimKnobR + 1 * aimScale + (aimActive ? this.aimRecoil * 2 * aimScale : 0);
     ctx.fillStyle = aimActive
-      ? 'rgba(244, 63, 94, 0.92)'
-      : 'rgba(225, 29, 72, 0.58)';
-    ctx.strokeStyle = aimActive ? '#FEF08A' : 'rgba(255, 228, 230, 0.78)';
-    ctx.lineWidth = 2.4;
+      ? this.colorblindMode
+        ? 'rgba(249, 115, 22, 0.94)'
+        : 'rgba(244, 63, 94, 0.92)'
+      : this.colorblindMode
+        ? 'rgba(234, 88, 12, 0.64)'
+        : 'rgba(225, 29, 72, 0.58)';
+    ctx.strokeStyle = aimActive
+      ? '#FEF08A'
+      : this.colorblindMode
+        ? 'rgba(254, 240, 138, 0.85)'
+        : 'rgba(255, 228, 230, 0.78)';
+    ctx.lineWidth = 2.4 * Math.max(0.85, aimScale);
     ctx.beginPath();
     ctx.arc(aimKnobX, aimKnobY, fireKnobR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Target reticle emblem inside right attack knob
-    ctx.strokeStyle = '#FFF1F2';
-    ctx.lineWidth = 1.9;
+    const retR = 6 * aimScale;
+    const retIn = 4 * aimScale;
+    const retOut = 10 * aimScale;
+    ctx.strokeStyle = this.colorblindMode ? '#FEF9C3' : '#FFF1F2';
+    ctx.lineWidth = 1.9 * Math.max(0.85, aimScale);
     ctx.beginPath();
-    ctx.arc(aimKnobX, aimKnobY, 6, 0, Math.PI * 2);
-    ctx.moveTo(aimKnobX - 10, aimKnobY);
-    ctx.lineTo(aimKnobX - 4, aimKnobY);
-    ctx.moveTo(aimKnobX + 4, aimKnobY);
-    ctx.lineTo(aimKnobX + 10, aimKnobY);
-    ctx.moveTo(aimKnobX, aimKnobY - 10);
-    ctx.lineTo(aimKnobX, aimKnobY - 4);
-    ctx.moveTo(aimKnobX, aimKnobY + 4);
-    ctx.lineTo(aimKnobX, aimKnobY + 10);
+    ctx.arc(aimKnobX, aimKnobY, retR, 0, Math.PI * 2);
+    ctx.moveTo(aimKnobX - retOut, aimKnobY);
+    ctx.lineTo(aimKnobX - retIn, aimKnobY);
+    ctx.moveTo(aimKnobX + retIn, aimKnobY);
+    ctx.lineTo(aimKnobX + retOut, aimKnobY);
+    ctx.moveTo(aimKnobX, aimKnobY - retOut);
+    ctx.lineTo(aimKnobX, aimKnobY - retIn);
+    ctx.moveTo(aimKnobX, aimKnobY + retIn);
+    ctx.lineTo(aimKnobX, aimKnobY + retOut);
     ctx.stroke();
 
     if (!aimActive) {
-      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.font = `700 ${Math.max(8, Math.round(9 * aimScale))}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(254, 205, 211, 0.85)';
-      ctx.fillText('ATIRAR', aimBaseX, aimBaseY + outerR + 13);
+      ctx.fillStyle = this.colorblindMode
+        ? 'rgba(254, 240, 138, 0.92)'
+        : 'rgba(254, 205, 211, 0.85)';
+      ctx.fillText(
+        translateGameText('ATIRAR', this.language),
+        aimBaseX,
+        aimBaseY + aimOuterR + 13 * aimScale
+      );
     }
     ctx.restore();
   }
@@ -17130,19 +19867,33 @@ export class DungeonWaveEngine {
       const blastR = e.archetype.explodeRadius ?? 80;
       const flash = Math.floor(this.ambientTime * (12 + fuseProgress * 18)) % 2 === 0;
       ctx.save();
-      ctx.fillStyle = flash ? 'rgba(239, 68, 68, 0.22)' : 'rgba(250, 204, 21, 0.16)';
+      ctx.fillStyle = this.colorblindMode
+        ? flash
+          ? 'rgba(249, 115, 22, 0.28)'
+          : 'rgba(250, 204, 21, 0.2)'
+        : flash
+          ? 'rgba(239, 68, 68, 0.22)'
+          : 'rgba(250, 204, 21, 0.16)';
       ctx.beginPath();
       ctx.arc(e.x, e.y, blastR, 0, Math.PI * 2);
       ctx.fill();
 
       // Expanding inner detonation progress fill
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+      ctx.fillStyle = this.colorblindMode
+        ? 'rgba(234, 88, 12, 0.34)'
+        : 'rgba(239, 68, 68, 0.28)';
       ctx.beginPath();
       ctx.arc(e.x, e.y, blastR * fuseProgress, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = flash ? '#EF4444' : '#FEF08A';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = this.colorblindMode
+        ? flash
+          ? '#F97316'
+          : '#FEF08A'
+        : flash
+          ? '#EF4444'
+          : '#FEF08A';
+      ctx.lineWidth = this.colorblindMode ? 3 : 2.4;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
       ctx.arc(e.x, e.y, blastR, 0, Math.PI * 2);
@@ -17244,8 +19995,10 @@ export class DungeonWaveEngine {
         ? e.archetype.fallbackColor
         : e.archetype.id === 'magnemite' || e.archetype.pokemonType === 'electric'
           ? 'rgba(250, 204, 21, 0.92)'
-          : 'rgba(244, 63, 94, 0.85)';
-      ctx.lineWidth = 2.5;
+          : this.colorblindMode
+            ? 'rgba(249, 115, 22, 0.94)'
+            : 'rgba(244, 63, 94, 0.85)';
+      ctx.lineWidth = this.colorblindMode ? 3 : 2.5;
       ctx.beginPath();
       ctx.arc(e.x, e.y, e.archetype.radius + 8 + e.telegraphTimer * 10, 0, Math.PI * 2);
       ctx.stroke();
@@ -17328,14 +20081,14 @@ export class DungeonWaveEngine {
       const ratio = Math.max(0, e.hp / e.maxHp);
       ctx.fillStyle = 'rgba(8, 15, 18, 0.75)';
       ctx.fillRect(e.x - bw / 2, e.y - e.archetype.radius - 10, bw, 3.5);
-      ctx.fillStyle = '#EF4444';
+      ctx.fillStyle = this.colorblindMode ? '#FB923C' : '#EF4444';
       ctx.fillRect(e.x - bw / 2, e.y - e.archetype.radius - 10, bw * ratio, 3.5);
     }
 
     const statuses = this.getEnemyStatuses(e);
     if (statuses.length > 0) {
       const badgeY = e.y - e.archetype.radius - (showMiniHp ? 24 : e.archetype.isBoss ? 19 : 18);
-      drawGbaCanvasStatusBadges(ctx, e.x, badgeY, statuses);
+      drawGbaCanvasStatusBadges(ctx, e.x, badgeY, statuses, this.colorblindMode);
     }
   }
 
@@ -17496,10 +20249,13 @@ export class DungeonWaveEngine {
     visMinX: number,
     visMaxX: number,
     visMinY: number,
-    visMaxY: number
+    visMaxY: number,
+    layer: 'ground' | 'air' = 'air'
   ): void {
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      const pLayer = p.layer ?? (p.shape === 'dust' ? 'ground' : 'air');
+      if (pLayer !== layer) continue;
       if (
         p.shape !== 'bolt' &&
         (p.x < visMinX || p.x > visMaxX || p.y < visMinY || p.y > visMaxY)
@@ -17507,7 +20263,13 @@ export class DungeonWaveEngine {
         continue;
       }
       const alpha = Math.max(0, p.life / p.maxLife);
-      if (p.shape === 'ring') {
+      if (p.shape === 'dust') {
+        drawDustPuffParticle(ctx, p.x, p.y, p.size, p.color, alpha, p.outline);
+      } else if (p.shape === 'spark_streak') {
+        drawSparkStreakParticle(ctx, p.x, p.y, p.vx, p.vy, p.size, p.color, alpha);
+      } else if (p.shape === 'shard') {
+        drawShieldShardParticle(ctx, p.x, p.y, p.size, p.angle ?? 0, p.color, alpha);
+      } else if (p.shape === 'ring') {
         drawGbaExplosionRing(ctx, p.x, p.y, p.size, p.color, alpha);
       } else if (p.shape === 'bolt' && p.tx !== undefined && p.ty !== undefined) {
         drawGbaLightningBolt(ctx, p.x, p.y, p.tx, p.ty, alpha);
@@ -17637,8 +20399,15 @@ export class DungeonWaveEngine {
         lastFontPx = fontPx;
       }
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = 'rgba(6, 12, 14, 0.85)';
-      ctx.fillText(d.text, d.x + 1, d.y + 1.5);
+      if (this.colorblindMode) {
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = 'rgba(6, 12, 14, 0.96)';
+        ctx.lineJoin = 'round';
+        ctx.strokeText(d.text, d.x, d.y);
+      } else {
+        ctx.fillStyle = 'rgba(6, 12, 14, 0.85)';
+        ctx.fillText(d.text, d.x + 1, d.y + 1.5);
+      }
       ctx.fillStyle = d.color;
       ctx.fillText(d.text, d.x, d.y);
     }
@@ -18256,7 +21025,7 @@ export class DungeonWaveEngine {
     this.hp = 0;
     this.pvpEliminated = true;
     this.coopDowned = true;
-    this.playerBurnTimer = 0;
+    this.clearPlayerStatuses();
     this.activeSupers = [];
     this.spawnRing(this.px, this.py, '#F43F5E', 52);
     this.spawnBurst(this.px, this.py, '#FB7185', 14);
@@ -18280,23 +21049,26 @@ export class DungeonWaveEngine {
     }
 
     if (hit.status) {
-      const dur = Math.min(1.6, Math.max(0.5, hit.statusDuration ?? 1.2));
+      const dur = Math.min(2.0, Math.max(0.65, hit.statusDuration ?? 1.4));
       if (hit.status === 'brn') {
-        this.applyBurnToPlayer(Math.min(2.6, dur + 1.0), 6);
-      } else if (hit.status === 'par' && hit.fromSuper) {
-        this.pvpStunTimer = Math.max(this.pvpStunTimer, Math.min(1.5, dur));
+        this.applyBurnToPlayer(Math.min(2.8, dur + 1.0), 6);
+      } else if (hit.status === 'psn') {
+        this.applyPoisonToPlayer(Math.min(3.2, dur + 1.2), 5);
+      } else if (hit.status === 'par') {
+        this.applyParalyzeToPlayer(Math.min(2.8, dur + 0.8));
+        if (hit.fromSuper) {
+          this.pvpStunTimer = Math.max(this.pvpStunTimer, Math.min(1.3, dur));
+          this.pvpSlowTimer = Math.max(this.pvpSlowTimer, dur);
+        }
+      } else if (hit.status === 'frz') {
+        this.applyFreezeToPlayer(Math.min(1.2, dur));
+        this.pvpStunTimer = Math.max(this.pvpStunTimer, Math.min(0.55, dur * 0.4));
         this.pvpSlowTimer = Math.max(this.pvpSlowTimer, dur);
-        this.addDamageNumber(this.px, this.py - 32, 'ATORDOADO!', '#FACC15', 1.08);
-      } else if (hit.status === 'frz' || hit.status === 'slp') {
-        this.pvpStunTimer = Math.max(this.pvpStunTimer, Math.min(0.65, dur * 0.45));
-        this.pvpSlowTimer = Math.max(this.pvpSlowTimer, dur);
-        this.addDamageNumber(
-          this.px,
-          this.py - 32,
-          hit.status === 'frz' ? 'CONGELADO!' : 'ATURDIDO!',
-          '#7DD3FC',
-          1.0
-        );
+      } else if (hit.status === 'slp') {
+        this.applySleepToPlayer(Math.min(1.35, dur));
+        this.pvpStunTimer = Math.max(this.pvpStunTimer, Math.min(0.6, dur * 0.45));
+      } else if (hit.status === 'cnf') {
+        this.applyConfuseToPlayer(Math.min(2.4, dur + 0.6));
       } else {
         this.pvpSlowTimer = Math.max(this.pvpSlowTimer, dur);
       }
@@ -18350,10 +21122,15 @@ export class DungeonWaveEngine {
     if (Math.hypot(hit.knockVx, hit.knockVy) >= 360) {
       this.spawnRing(this.px, this.py, hit.color || '#F472B6', hit.fromSuper ? 56 : 36);
     }
-    this.triggerShake(
-      armorRes.remaining === 0 ? 3.2 : hit.fromSuper ? 7.5 : eff.tier === 'super' ? 6.2 : 4.2,
-      0.14
-    );
+    if (armorRes.remaining > 0) {
+      this.triggerDamageScreenFeedback(
+        armorRes.remaining,
+        Boolean(hit.fromSuper || eff.tier === 'super'),
+        false
+      );
+    } else {
+      this.triggerShake(armorRes.brokeArmor ? 5.2 : 3.2, 0.14);
+    }
 
     if (armorRes.remaining === 0) {
       this.addDamageNumber(this.px, this.py - 28, `-${armorRes.absorbed} ARMADURA`, '#CBD5E1', 1.04);
@@ -18892,7 +21669,7 @@ export class DungeonWaveEngine {
           rival.armorHp = 0;
           rival.armorMaxHp = 0;
         }
-        this.playerBurnTimer = 0;
+        this.clearPlayerStatuses();
         if (iWonRound) {
           this.spawnRing(this.px, this.py, '#FACC15', 74);
           this.addDamageNumber(
@@ -18968,7 +21745,7 @@ export class DungeonWaveEngine {
         this.pvpKnockVy = 0;
         this.pvpSlowTimer = 0;
         this.pvpStunTimer = 0;
-        this.playerBurnTimer = 0;
+        this.clearPlayerStatuses();
         this.hurtInvuln = 1.5;
         this.projectiles = [];
         this.pvpRemoteProjectiles = [];
@@ -19031,16 +21808,22 @@ export class DungeonWaveEngine {
 
     ctx.save();
 
-    // Subtle emerald/cyan ally ring on ground (crimson target ring in PvP!)
+    // Subtle ally ring on ground (distinct rival target ring in PvP!)
     if (isPvpRival) {
-      ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = this.colorblindMode
+        ? 'rgba(249, 115, 22, 0.94)'
+        : 'rgba(244, 63, 94, 0.85)';
+      ctx.lineWidth = this.colorblindMode ? 2.8 : 2.4;
+      if (this.colorblindMode) ctx.setLineDash([6, 4]);
       ctx.beginPath();
       ctx.ellipse(ally.x, ally.y + 13, 18, 8.5, 0, 0, Math.PI * 2);
       ctx.stroke();
+      if (this.colorblindMode) ctx.setLineDash([]);
     } else if (ally.downed) {
       const pulse = 0.65 + 0.35 * Math.sin(this.ambientTime * 6);
-      ctx.strokeStyle = `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
+      ctx.strokeStyle = this.colorblindMode
+        ? `rgba(251, 146, 60, ${pulse.toFixed(2)})`
+        : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
       ctx.lineWidth = 2.5;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
@@ -19049,7 +21832,7 @@ export class DungeonWaveEngine {
       ctx.setLineDash([]);
 
       if (ally.reviveProgress > 0) {
-        ctx.strokeStyle = '#4ADE80';
+        ctx.strokeStyle = this.colorblindMode ? '#38BDF8' : '#4ADE80';
         ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.arc(
@@ -19109,15 +21892,19 @@ export class DungeonWaveEngine {
     const tag = isPvpRival
       ? `${ally.name} · ${pvpWins}V`
       : ally.downed
-        ? `${ally.name} (CAÍDO)`
+        ? translateGameText(`${ally.name} (CAÍDO)`, this.language)
         : ally.name;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(7, 13, 15, 0.9)';
     ctx.strokeText(tag, ally.x, labelY);
     ctx.fillStyle = isPvpRival
-      ? '#FDA4AF'
+      ? this.colorblindMode
+        ? '#FDBA74'
+        : '#FDA4AF'
       : ally.downed
-        ? '#FDA4AF'
+        ? this.colorblindMode
+          ? '#FDBA74'
+          : '#FDA4AF'
         : ally.isHost
           ? '#FDE047'
           : '#7DD3FC';
@@ -19140,12 +21927,18 @@ export class DungeonWaveEngine {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
     ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
     ctx.fillStyle = isPvpRival
-      ? '#F43F5E'
+      ? this.colorblindMode
+        ? '#F97316'
+        : '#F43F5E'
       : ally.downed
-        ? '#FB7185'
+        ? this.colorblindMode
+          ? '#FB923C'
+          : '#FB7185'
         : pct > 0.45
-          ? '#4ADE80'
-          : '#FBBF24';
+          ? this.colorblindMode
+            ? '#38BDF8'
+            : '#4ADE80'
+          : '#FACC15';
     ctx.fillRect(barX, barY, barW * pct, barH);
 
     ctx.restore();

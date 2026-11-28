@@ -193,7 +193,7 @@ export interface CoopPlayerFxPayload {
   sweepDir?: 1 | -1;
   isCross?: boolean;
   duration?: number;
-  style?: 'scyther' | 'ceruledge' | 'aegislash_spin' | 'sandile_claw';
+  style?: import('./gbaAttackVfx').GbaMeleeStyle;
   isShiny?: boolean;
 }
 

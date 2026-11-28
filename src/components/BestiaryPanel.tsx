@@ -18,6 +18,7 @@ import {
   RpgStatIcon,
   type TypeFilterOption,
 } from './UploadedIcons';
+import { useI18n } from '../game/i18n';
 
 interface BestiaryPanelProps {
   progress: PlayerProgress;
@@ -42,6 +43,7 @@ export function BestiaryPanel({
   activeAttributes = [],
   isPlaying,
 }: BestiaryPanelProps) {
+  const { t, locale, typeLabel } = useI18n();
   const [bestiaryQuery, setBestiaryQuery] = useState('');
   const [bestiaryTypeFilter, setBestiaryTypeFilter] = useState<'all' | UploadedTypeIconId>('all');
 
@@ -54,12 +56,12 @@ export function BestiaryPanel({
     const seen = new Set<UploadedTypeIconId>();
     const opts: TypeFilterOption[] = [];
     for (const enemy of allEnemies) {
-      const t = enemy.pokemonType;
-      if (!seen.has(t)) {
-        seen.add(t);
+      const tp = enemy.pokemonType;
+      if (!seen.has(tp)) {
+        seen.add(tp);
         opts.push({
-          id: t,
-          label: GBA_TYPE_META[t]?.labelPt ?? t,
+          id: tp,
+          label: GBA_TYPE_META[tp]?.labelPt ?? tp,
         });
       }
     }
@@ -75,12 +77,14 @@ export function BestiaryPanel({
       if (!q) return true;
       const seen = progress.discoveredDexIds.includes(enemy.dexId);
       const typePt = (GBA_TYPE_META[enemy.pokemonType]?.labelPt ?? '').toLowerCase();
+      const typeLoc = typeLabel(enemy.pokemonType).toLowerCase();
       return (
         (seen && enemy.name.toLowerCase().includes(q)) ||
-        typePt.includes(q)
+        typePt.includes(q) ||
+        typeLoc.includes(q)
       );
     });
-  }, [allEnemies, bestiaryQuery, bestiaryTypeFilter, progress.discoveredDexIds]);
+  }, [allEnemies, bestiaryQuery, bestiaryTypeFilter, progress.discoveredDexIds, typeLabel]);
 
   return (
     <div className="p-4 flex flex-col gap-5">
@@ -101,12 +105,30 @@ export function BestiaryPanel({
         </section>
       )}
 
+      {isPlaying && mode === 'skill_tree' && (
+        <section className="pb-4 border-b border-white/10 space-y-2">
+          <h3 className="font-display text-sm font-bold text-sky-300">
+            Árvore de Habilidades (3 Ramos)
+          </h3>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Modo puro sem TMs e sem melhorias da Loja. Pressione <strong className="text-sky-200">T</strong> ou clique em <strong className="text-amber-300">Árvore</strong> no topo para gastar seus Pontos de Habilidade (PH).
+          </p>
+          <ul className="text-[11px] text-slate-300 space-y-1">
+            <li>• <strong className="text-sky-300">Mobilidade &amp; Esquiva:</strong> Dash mais rápido, velocidade e chance exclusiva de esquivar golpes Letais ou Super Efetivos.</li>
+            <li>• <strong className="text-emerald-300">Defesa &amp; Vigor:</strong> Vida máxima, regeneração, barreira e resistência a ataques Super Efetivos.</li>
+            <li>• <strong className="text-rose-300">Ataque &amp; Status:</strong> Dano, crítico e chance de aplicar Veneno, Queimadura e Gelo.</li>
+          </ul>
+        </section>
+      )}
+
       {isPlaying && mode !== 'tower_defense' && (
         <>
           {activeBuild.length > 0 && (
             <section className="pb-4 border-b border-white/10">
               <h3 className="font-display text-sm font-bold text-amber-300 mb-2.5">
-                {mode === 'arena' ? 'Golpe do Explorador' : 'Golpes (TMs) & Itens por Nível'}
+                {mode === 'arena' || mode === 'skill_tree'
+                  ? 'Golpe do Explorador'
+                  : 'Golpes (TMs) & Itens por Nível'}
               </h3>
               <div className="divide-y divide-white/8">
                 {activeBuild.map((slot) => (
@@ -174,38 +196,38 @@ export function BestiaryPanel({
           <div>
             <span className="block text-[11px] text-slate-400">Melhor Pontuação</span>
             <span className="font-mono-tabular text-lg font-bold text-amber-300">
-              {progress.bestScore.toLocaleString('pt-BR')}
+              {progress.bestScore.toLocaleString(locale)}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] text-slate-400">Maior Onda</span>
+            <span className="block text-[11px] text-slate-400">{t('Onda {wave}', { wave: progress.bestWave })}</span>
             <span className="font-mono-tabular text-lg font-bold text-emerald-300">
-              Onda {progress.bestWave}
+              {t('Onda {wave}', { wave: progress.bestWave })}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] text-slate-400">Mais KOs</span>
+            <span className="block text-[11px] text-slate-400">KO</span>
             <span className="font-mono-tabular text-base font-bold text-slate-100">
               {progress.bestKo}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] text-slate-400">Melhor Tempo</span>
+            <span className="block text-[11px] text-slate-400">Tempo</span>
             <span className="font-mono-tabular text-base font-bold text-slate-100">
               {formatSec(progress.bestTimeSec)}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] text-slate-400">KOs Totais</span>
+            <span className="block text-[11px] text-slate-400">Total KO</span>
             <span className="font-mono-tabular text-sm font-semibold text-slate-200">
-              {progress.totalKo.toLocaleString('pt-BR')}
+              {progress.totalKo.toLocaleString(locale)}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] text-slate-400">Bosses & Vitórias</span>
+            <span className="block text-[11px] text-slate-400">{t('Chefes Vencidos')}</span>
             <span className="font-mono-tabular text-sm font-semibold text-slate-200">
-              {progress.totalBossesDefeated.toLocaleString('pt-BR')} ·{' '}
-              <span className="text-amber-300">{progress.victoriesCount} vit.</span>
+              {progress.totalBossesDefeated.toLocaleString(locale)} ·{' '}
+              <span className="text-amber-300">{progress.victoriesCount} ★</span>
             </span>
           </div>
         </div>
@@ -221,16 +243,16 @@ export function BestiaryPanel({
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="font-sans text-slate-100 font-medium truncate">
-                      {st?.name ?? 'Explorador'}
+                      {st?.name ?? 'Explorer'}
                       {run.isShiny ? ' ★' : ''}
                     </span>
                     <GbaTypePlate type={run.pokemonType} compact />
                   </div>
                   <span className="shrink-0">
                     <strong className="text-amber-300">
-                      {run.score.toLocaleString('pt-BR')}
+                      {run.score.toLocaleString(locale)}
                     </strong>{' '}
-                    · Onda {run.wave}
+                    · {t('Onda {wave}', { wave: run.wave })}
                   </span>
                 </div>
               );
@@ -244,7 +266,7 @@ export function BestiaryPanel({
         <div className="flex items-baseline justify-between mb-2.5">
           <h3 className="font-display text-sm font-bold text-slate-100 inline-flex items-center gap-1.5">
             <Award className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-            <span>Conquistas da Guilda</span>
+            <span>{t('Conquistas')}</span>
           </h3>
           <span className="text-xs font-mono-tabular text-amber-300">
             {progress.unlockedAchievements.length}/{ACHIEVEMENTS.length}

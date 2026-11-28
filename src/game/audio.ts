@@ -1,8 +1,15 @@
 // Procedural Mystery Dungeon inspired Web Audio API synthesizer + mobile haptics
 import { LevelUpChoice, PokemonTypeId } from './types';
 import { UI_SFX_LIBRARY, UiSfxId, synthesizeUiSfx } from './uiSfx';
+import {
+  AmbientBiomeId,
+  AmbientSoundscapeController,
+  classifyZoneAmbientBiome,
+} from './ambientAudio';
 
 export type { UiSfxId } from './uiSfx';
+export type { AmbientBiomeId } from './ambientAudio';
+export { classifyZoneAmbientBiome };
 
 function scheduleSynthTone(
   ctx: AudioContext,
@@ -99,10 +106,19 @@ class DungeonAudioEngine {
   private lastCritTime = -Infinity;
   private lastSpecialCritTime = -Infinity;
   private lastUiSfxTime = new Map<UiSfxId, number>();
+  private ambient = new AmbientSoundscapeController();
 
   public configure(soundEnabled: boolean, hapticsEnabled: boolean): void {
     this.soundEnabled = soundEnabled;
     this.hapticsEnabled = hapticsEnabled;
+    if (!soundEnabled) {
+      this.ambient.setSoundEnabled(false, null);
+    } else {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      this.ambient.setSoundEnabled(true, this.ctx);
+    }
   }
 
   private getCtx(): AudioContext | null {
@@ -115,13 +131,43 @@ class DungeonAudioEngine {
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx && this.soundEnabled) {
+            this.ambient.notifyContextReady(this.ctx);
+          }
+        })
+        .catch(() => {});
+    } else {
+      this.ambient.notifyContextReady(this.ctx);
     }
     return this.ctx;
   }
 
   public unlock(): void {
-    this.getCtx();
+    const ctx = this.getCtx();
+    if (ctx) {
+      this.ambient.notifyContextReady(ctx);
+    }
+  }
+
+  public setAmbientZone(
+    zoneName: string | null,
+    opts: { active: boolean; ducked?: boolean }
+  ): void {
+    const ctx = this.soundEnabled && opts.active ? this.ctx : null;
+    if (ctx && ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          if (this.ctx && this.soundEnabled) {
+            this.ambient.notifyContextReady(this.ctx);
+          }
+        })
+        .catch(() => {});
+    }
+    this.ambient.setZoneState(ctx, zoneName, opts);
   }
 
   private vibrate(pattern: number | number[]): void {

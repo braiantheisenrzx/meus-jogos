@@ -5,6 +5,7 @@ import { ArenaCoopLobbyModal } from './components/ArenaCoopLobbyModal';
 import { ArenaUpgradeModal } from './components/ArenaUpgradeModal';
 import { BestiaryPanel } from './components/BestiaryPanel';
 import { BossRewardModal } from './components/BossRewardModal';
+import { ControlLayoutEditor } from './components/ControlLayoutEditor';
 import { DisplaySettingsModal } from './components/DisplaySettingsModal';
 import { GameHud } from './components/GameHud';
 import { LoadingTipsOverlay } from './components/GameplayTipsLayer';
@@ -13,6 +14,7 @@ import { GameOverModal, PauseModal } from './components/PauseAndGameOverModal';
 import { OfflineIndicator, PWAUpdateBanner } from './components/PWAInstallUI';
 import { RankingPanel } from './components/RankingPanel';
 import { ShopPanel, type ShopSection } from './components/ShopPanel';
+import { SkillTreeModal } from './components/SkillTreeModal';
 import { StoryChaptersModal } from './components/StoryChaptersModal';
 import { StoryDialogueModal } from './components/StoryDialogueModal';
 import { StoryPokeballModal } from './components/StoryPokeballModal';
@@ -50,6 +52,9 @@ import {
   saveDisplaySettings,
 } from './game/displaySettings';
 import { DungeonWaveEngine } from './game/engine';
+import { AppLanguage, I18nProvider, translateString } from './game/i18n';
+import { warmEssentialOfflineAssetsQuietly } from './game/offlineCache';
+import type { SkillTreeNodeId, SkillTreePayload } from './game/skillTree';
 import { spriteCollab } from './game/spriteLoader';
 import {
   DEFAULT_PROGRESS,
@@ -74,6 +79,7 @@ import {
   BossAttributeChoice,
   BossRewardPayload,
   GachaBannerId,
+  GameDifficulty,
   GameMode,
   GameState,
   GuildUpgradeId,
@@ -191,6 +197,17 @@ export default function App() {
   const [selectedMode, setSelectedMode] = useState<GameMode>('dungeon');
   const selectedModeRef = useRef<GameMode>('dungeon');
   selectedModeRef.current = selectedMode;
+  const [selectedDifficulty, setSelectedDifficulty] = useState<GameDifficulty>(() => {
+    try {
+      const saved = window.localStorage.getItem('pokemon_dungeon_difficulty_v1');
+      if (saved === 'easy' || saved === 'normal' || saved === 'hard') return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'normal';
+  });
+  const selectedDifficultyRef = useRef<GameDifficulty>(selectedDifficulty);
+  selectedDifficultyRef.current = selectedDifficulty;
   const [activeRunMode, setActiveRunMode] = useState<GameMode>('dungeon');
   const activeRunModeRef = useRef<GameMode>('dungeon');
   activeRunModeRef.current = activeRunMode;
@@ -205,6 +222,7 @@ export default function App() {
   } | null>(null);
   const [bossRewardData, setBossRewardData] = useState<BossRewardPayload | null>(null);
   const [arenaUpgradeData, setArenaUpgradeData] = useState<ArenaUpgradePayload | null>(null);
+  const [skillTreeData, setSkillTreeData] = useState<SkillTreePayload | null>(null);
   const [storyDialogueData, setStoryDialogueData] = useState<StoryDialoguePayload | null>(null);
   const [storyStarterId, setStoryStarterId] = useState<StarterId>('pikachu');
   const [storyIsShiny, setStoryIsShiny] = useState(false);
@@ -227,6 +245,7 @@ export default function App() {
   const displaySettingsRef = useRef(displaySettings);
   displaySettingsRef.current = displaySettings;
   const [showDisplaySettings, setShowDisplaySettings] = useState(false);
+  const [showControlEditor, setShowControlEditor] = useState(false);
   const [showArenaCoopLobby, setShowArenaCoopLobby] = useState(false);
   const [lobbyMode, setLobbyMode] = useState<CoopRoomMode>('coop');
   const pausedByDisplaySettingsRef = useRef(false);
@@ -296,10 +315,23 @@ export default function App() {
     saveDisplaySettings(displaySettings);
     engineRef.current?.setDisplayOptions(
       displaySettings.screenZoom,
-      displaySettings.hudOpacity
+      displaySettings.hudOpacity,
+      displaySettings.controlsLayout,
+      displaySettings.colorblindMode,
+      displaySettings.language
     );
     tdEngineRef.current?.setDisplayZoom(displaySettings.screenZoom);
   }, [displaySettings]);
+
+  const handleChangeLanguage = useCallback((language: AppLanguage) => {
+    setDisplaySettings((prev) => ({ ...prev, language }));
+  }, []);
+
+  // Quietly warm essential offline assets (local backdrops, icon sheets & core sprites) when online
+  useEffect(() => {
+    const starter = STARTERS.find((s) => s.id === progressRef.current.selectedStarter) ?? STARTERS[0];
+    warmEssentialOfflineAssetsQuietly(starter.dexId);
+  }, []);
 
   const [shopSectionRequest, setShopSectionRequest] = useState<{
     section: ShopSection;
@@ -307,6 +339,7 @@ export default function App() {
   } | null>(null);
   const [rankingModeRequest, setRankingModeRequest] = useState<{
     mode: GameMode;
+    difficulty?: GameDifficulty;
     nonce: number;
   } | null>(null);
 
@@ -352,14 +385,22 @@ export default function App() {
     });
   }, []);
 
-  // Listen for Firebase Auth state changes & merge cloud profile
+  // Listen for Firebase Auth state changes & merge cloud profile (offline-safe)
   useEffect(() => {
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOfflineNow) {
+      setAuthReady(true);
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       userRef.current = nextUser;
       setAuthReady(true);
 
-      if (nextUser && nextUser.emailVerified) {
+      if (
+        nextUser &&
+        nextUser.emailVerified &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         try {
           const merged = await loadAndSyncCloudProfile(nextUser, progressRef.current);
           saveProgress(merged);
@@ -369,12 +410,41 @@ export default function App() {
         }
       }
     });
-    return () => unsub();
+
+    // When reconnecting after offline play, sync latest local progress to cloud automatically
+    const handleReconnect = () => {
+      const currentUser = userRef.current;
+      if (currentUser && currentUser.emailVerified) {
+        void loadAndSyncCloudProfile(currentUser, progressRef.current)
+          .then((merged) => {
+            saveProgress(merged);
+            setProgress(merged);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('online', handleReconnect);
+    return () => {
+      unsub();
+      window.removeEventListener('online', handleReconnect);
+    };
   }, []);
 
   // Subscribe to public Dungeon, Arena, Tower Defense & PvP Rankings once Auth is ready
   useEffect(() => {
     if (!authReady) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineMsg = 'Modo Offline — o ranking online sincroniza quando você reconectar.';
+      setRankingsLoading(false);
+      setArenaRankingsLoading(false);
+      setTdRankingsLoading(false);
+      setPvpRankingsLoading(false);
+      setRankingsError(offlineMsg);
+      setArenaRankingsError(offlineMsg);
+      setTdRankingsError(offlineMsg);
+      setPvpRankingsError(offlineMsg);
+      return;
+    }
     setRankingsLoading(true);
     setArenaRankingsLoading(true);
     setTdRankingsLoading(true);
@@ -452,6 +522,10 @@ export default function App() {
         setArenaUpgradeData(payload);
         setGameState('WAVE_UPGRADE');
       },
+      onSkillTreeReady: (payload) => {
+        setSkillTreeData(payload);
+        setGameState('SKILL_TREE');
+      },
       onStoryDialogue: (payload) => {
         setStoryDialogueData(payload);
         setGameState('STORY_DIALOGUE');
@@ -487,6 +561,8 @@ export default function App() {
 
         const initialSummary: RunSummary = {
           mode: payload.mode,
+          difficulty: payload.difficulty,
+          scoreMultiplier: payload.scoreMultiplier,
           starterId: payload.starterId,
           isShiny: payload.isShiny,
           pokemonType: payload.pokemonType,
@@ -521,7 +597,12 @@ export default function App() {
 
         // Auto-submit score or PvP victory to public Firestore rankings if authenticated
         const currentUser = userRef.current;
-        if (currentUser && currentUser.emailVerified && payload.mode !== 'story') {
+        if (
+          currentUser &&
+          currentUser.emailVerified &&
+          payload.mode !== 'story' &&
+          payload.mode !== 'skill_tree'
+        ) {
           const starterDef =
             STARTERS.find((s) => s.id === payload.starterId) ?? STARTERS[0];
           if (payload.mode === 'pvp' && payload.pvpWon) {
@@ -566,6 +647,7 @@ export default function App() {
                 starterDexId: starterDef.dexId,
                 pokemonType: payload.pokemonType,
                 isShiny: payload.isShiny,
+                difficulty: payload.difficulty ?? selectedDifficultyRef.current,
               },
               payload.mode
             )
@@ -587,7 +669,10 @@ export default function App() {
 
     engine.setDisplayOptions(
       displaySettingsRef.current.screenZoom,
-      displaySettingsRef.current.hudOpacity
+      displaySettingsRef.current.hudOpacity,
+      displaySettingsRef.current.controlsLayout,
+      displaySettingsRef.current.colorblindMode,
+      displaySettingsRef.current.language
     );
     engineRef.current = engine;
 
@@ -622,6 +707,7 @@ export default function App() {
 
       const initialSummary: RunSummary = {
         mode: payload.mode,
+        difficulty: selectedDifficultyRef.current,
         starterId: payload.starterId,
         isShiny: payload.isShiny,
         pokemonType: payload.pokemonType,
@@ -663,6 +749,7 @@ export default function App() {
             starterDexId: starterDef.dexId,
             pokemonType: payload.pokemonType,
             isShiny: payload.isShiny,
+            difficulty: selectedDifficultyRef.current,
           },
           payload.mode
         )
@@ -717,6 +804,25 @@ export default function App() {
     tdEngineRef.current?.updateProgress(progress);
   }, [progress]);
 
+  // Sync procedural ambient soundscape with the current HUD zone name and run state
+  useEffect(() => {
+    const isAmbientActive =
+      gameState !== 'TITLE_MENU' && gameState !== 'PAUSED' && gameState !== 'GAME_OVER';
+    const isAmbientDucked = isAmbientActive && gameState !== 'PLAYING';
+    const ambientZone =
+      activeRunMode === 'tower_defense' ? 'Defesa do Ovo' : hud.zoneName;
+    soundEngine.setAmbientZone(isAmbientActive ? ambientZone : null, {
+      active: isAmbientActive,
+      ducked: isAmbientDucked,
+    });
+  }, [gameState, activeRunMode, hud.zoneName, progress.soundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.setAmbientZone(null, { active: false });
+    };
+  }, []);
+
   const handleOpenDisplaySettings = useCallback(() => {
     soundEngine.playUi('modal_open');
     if (gameState === 'PLAYING') {
@@ -735,6 +841,7 @@ export default function App() {
 
   const handleCloseDisplaySettings = useCallback(() => {
     soundEngine.playUi('modal_close');
+    setShowControlEditor(false);
     setShowDisplaySettings(false);
     if (pausedByDisplaySettingsRef.current) {
       pausedByDisplaySettingsRef.current = false;
@@ -750,7 +857,7 @@ export default function App() {
   // Global keyboard shortcuts (Pause / Resume / Cancel TD placement)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (loadingRunMode !== null) return;
+      if (loadingRunMode !== null || showControlEditor) return;
       if (showDisplaySettings && e.code === 'Escape') {
         handleCloseDisplaySettings();
         return;
@@ -774,6 +881,15 @@ export default function App() {
           tdEngineRef.current?.clearSelectedTower();
           return;
         }
+      }
+      if (
+        e.code === 'KeyT' &&
+        activeRunModeRef.current === 'skill_tree' &&
+        gameState === 'PLAYING'
+      ) {
+        e.preventDefault();
+        engineRef.current?.openSkillTree('manual');
+        return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (gameState === 'PLAYING') {
@@ -800,6 +916,7 @@ export default function App() {
   }, [
     gameState,
     loadingRunMode,
+    showControlEditor,
     showDisplaySettings,
     showArenaCoopLobby,
     showStoryChapters,
@@ -842,7 +959,14 @@ export default function App() {
   }, []);
 
   const handleSignInAndPublish = useCallback(async () => {
-    if (!runSummary || runSummary.submittedToRanking || runSummary.mode === 'story') return;
+    if (
+      !runSummary ||
+      runSummary.submittedToRanking ||
+      runSummary.mode === 'story' ||
+      runSummary.mode === 'skill_tree'
+    ) {
+      return;
+    }
     soundEngine.playUi('button_click');
     setPublishingRanking(true);
     try {
@@ -889,6 +1013,7 @@ export default function App() {
             starterDexId: starterDef.dexId,
             pokemonType: runSummary.pokemonType,
             isShiny: runSummary.isShiny,
+            difficulty: runSummary.difficulty ?? selectedDifficultyRef.current,
           },
           runSummary.mode
         );
@@ -915,6 +1040,17 @@ export default function App() {
     setSelectedMode(mode);
   }, []);
 
+  const handleSelectDifficulty = useCallback((difficulty: GameDifficulty) => {
+    soundEngine.playUi('filter_select');
+    setSelectedDifficulty(difficulty);
+    selectedDifficultyRef.current = difficulty;
+    try {
+      window.localStorage.setItem('pokemon_dungeon_difficulty_v1', difficulty);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
   const launchRunNow = useCallback((modeToRun: GameMode) => {
     setLoadingRunMode((current) => {
       if (current === null) return null;
@@ -934,7 +1070,8 @@ export default function App() {
       modeToRun,
       false,
       undefined,
-      modeToRun === 'story' ? storyStartChapterIndexRef.current : 0
+      modeToRun === 'story' ? storyStartChapterIndexRef.current : 0,
+      selectedDifficultyRef.current
     );
   }, []);
 
@@ -968,6 +1105,7 @@ export default function App() {
     setLevelUpData(null);
     setBossRewardData(null);
     setArenaUpgradeData(null);
+    setSkillTreeData(null);
     setStoryDialogueData(null);
     setStoryStarterId('pikachu');
     setStoryIsShiny(false);
@@ -1009,6 +1147,7 @@ export default function App() {
     setLevelUpData(null);
     setBossRewardData(null);
     setArenaUpgradeData(null);
+    setSkillTreeData(null);
     setStoryDialogueData(null);
     setMobileTab('play');
     const starterDef =
@@ -1065,6 +1204,7 @@ export default function App() {
       setLevelUpData(null);
       setBossRewardData(null);
       setArenaUpgradeData(null);
+      setSkillTreeData(null);
       setMobileTab('play');
       const targetMode: GameMode = room.roomMode === 'pvp' ? 'pvp' : 'arena';
       setActiveRunMode(targetMode);
@@ -1102,6 +1242,7 @@ export default function App() {
     setLevelUpData(null);
     setBossRewardData(null);
     setArenaUpgradeData(null);
+    setSkillTreeData(null);
     setStoryDialogueData(null);
     if (engineRef.current?.isCoopActive()) {
       arenaCoopClient.leaveRoom();
@@ -1120,6 +1261,7 @@ export default function App() {
     setLevelUpData(null);
     setBossRewardData(null);
     setArenaUpgradeData(null);
+    setSkillTreeData(null);
     setStoryDialogueData(null);
     setRunSummary(null);
     if (engineRef.current?.isCoopActive()) {
@@ -1162,6 +1304,7 @@ export default function App() {
   const handleOpenRankingAfterRun = useCallback(() => {
     soundEngine.playUi('tab_switch');
     const finishedMode = runSummary?.mode ?? selectedModeRef.current;
+    const finishedDifficulty = runSummary?.difficulty ?? selectedDifficultyRef.current;
     setRunSummary(null);
     engineRef.current?.setState('TITLE_MENU');
     tdEngineRef.current?.setState('TITLE_MENU');
@@ -1170,6 +1313,7 @@ export default function App() {
     setMobileTab('ranking');
     setRankingModeRequest((prev) => ({
       mode: finishedMode,
+      difficulty: finishedDifficulty,
       nonce: (prev?.nonce ?? 0) + 1,
     }));
   }, [runSummary]);
@@ -1208,6 +1352,27 @@ export default function App() {
     setArenaUpgradeData(null);
     setGameState('PLAYING');
     engineRef.current?.applyArenaUpgradeChoice(choiceId);
+  }, []);
+
+  const handleOpenSkillTree = useCallback(() => {
+    if (
+      activeRunModeRef.current !== 'skill_tree' ||
+      gameState !== 'PLAYING' ||
+      loadingRunMode !== null
+    ) {
+      return;
+    }
+    engineRef.current?.openSkillTree('manual');
+  }, [gameState, loadingRunMode]);
+
+  const handleUnlockSkillTreeNode = useCallback((nodeId: SkillTreeNodeId) => {
+    engineRef.current?.unlockSkillTreeNode(nodeId);
+  }, []);
+
+  const handleCloseSkillTree = useCallback(() => {
+    setSkillTreeData(null);
+    setGameState('PLAYING');
+    engineRef.current?.closeSkillTree();
   }, []);
 
   const handleStoryDialogueComplete = useCallback(() => {
@@ -1399,9 +1564,13 @@ export default function App() {
           ? 'stage-rotate-180'
           : 'h-[100dvh] w-full';
 
+  const tNav = (key: string) => translateString(displaySettings.language, key);
+
   return (
+    <I18nProvider lang={displaySettings.language} onChangeLang={handleChangeLanguage}>
     <div
       data-stage-rotation={stageRotation}
+      data-colorblind={displaySettings.colorblindMode ? 'true' : undefined}
       className={`${stageRotationClass} bg-[#0E191B] text-[#F2F6F4] flex flex-col lg:flex-row overflow-hidden select-none`}
     >
       {/* Primary Interactive Arena Viewport (Full-bleed on mobile, Expansive Flex-1 on Desktop) */}
@@ -1421,7 +1590,7 @@ export default function App() {
           aria-label="Campo de Defesa do Ovo Pokémon"
         />
 
-        {/* Active Play HUD & Thumb-Zone Dash Control (Dungeon, Arena, PvP & Story) */}
+        {/* Active Play HUD & Thumb-Zone Dash Control (Dungeon, Arena, PvP, Story & Skill Tree) */}
         {loadingRunMode === null &&
           activeRunMode !== 'tower_defense' &&
           (gameState === 'PLAYING' ||
@@ -1429,6 +1598,7 @@ export default function App() {
             gameState === 'LEVEL_UP' ||
             gameState === 'BOSS_REWARD' ||
             gameState === 'WAVE_UPGRADE' ||
+            gameState === 'SKILL_TREE' ||
             gameState === 'STORY_DIALOGUE' ||
             gameState === 'STORY_POKEBALL_CHOICE') && (
           <GameHud
@@ -1448,9 +1618,14 @@ export default function App() {
             isShiny={runIsShiny}
             soundEnabled={progress.soundEnabled}
             hudOpacity={displaySettings.hudOpacity}
+            controlsLayout={displaySettings.controlsLayout}
+            colorblindMode={displaySettings.colorblindMode}
             waveBanner={waveBanner}
             onToggleSound={handleToggleSound}
             onOpenDisplaySettings={handleOpenDisplaySettings}
+            onOpenSkillTree={
+              activeRunMode === 'skill_tree' ? handleOpenSkillTree : undefined
+            }
             onPause={handlePause}
             onDash={handleDash}
             onSuper={handleSuper}
@@ -1498,10 +1673,12 @@ export default function App() {
             <TitleOverlay
               progress={progress}
               selectedMode={selectedMode}
+              selectedDifficulty={selectedDifficulty}
               user={user}
               authLoading={authLoading}
               onSelectStarter={handleSelectOrUnlockStarter}
               onSelectMode={handleSelectMode}
+              onSelectDifficulty={handleSelectDifficulty}
               onToggleSelectedShiny={handleToggleSelectedShiny}
               onStartGame={handleStartGame}
               onOpenStoryChapters={handleOpenStoryChapters}
@@ -1552,6 +1729,8 @@ export default function App() {
                   pvpRankingsLoading={pvpRankingsLoading}
                   pvpRankingsError={pvpRankingsError}
                   requestedBoardMode={rankingModeRequest?.mode}
+                  requestedDifficulty={rankingModeRequest?.difficulty}
+                  selectedDifficulty={selectedDifficulty}
                   boardModeRequestNonce={rankingModeRequest?.nonce}
                   onSignIn={() => {
                     void handleSignIn();
@@ -1589,7 +1768,7 @@ export default function App() {
             >
               <Compass className="w-5 h-5" aria-hidden="true" />
               <span className="text-[11px] font-semibold tracking-tight leading-none">
-                Jogar
+                {tNav('Jogar')}
               </span>
             </button>
 
@@ -1604,7 +1783,7 @@ export default function App() {
             >
               <Store className="w-5 h-5" aria-hidden="true" />
               <span className="text-[11px] font-semibold tracking-tight leading-none">
-                Loja
+                {tNav('Loja')}
               </span>
             </button>
 
@@ -1619,7 +1798,7 @@ export default function App() {
             >
               <Trophy className="w-5 h-5" aria-hidden="true" />
               <span className="text-[11px] font-semibold tracking-tight leading-none">
-                Ranking
+                {tNav('Ranking')}
               </span>
             </button>
 
@@ -1634,7 +1813,7 @@ export default function App() {
             >
               <BookOpen className="w-5 h-5" aria-hidden="true" />
               <span className="text-[11px] font-semibold tracking-tight leading-none">
-                Bestiário
+                {tNav('Bestiário')}
               </span>
             </button>
           </nav>
@@ -1709,6 +1888,31 @@ export default function App() {
           />
         )}
 
+        {/* Skill Tree 3-Branch Constellation Modal */}
+        {gameState === 'SKILL_TREE' && skillTreeData && (
+          <SkillTreeModal
+            payload={skillTreeData}
+            starter={activeStarter}
+            visualDexId={hud.visualDexId ?? activeVisual.dexId}
+            visualPokeApiSpriteId={
+              hud.visualPokeApiSpriteId ?? activeVisual.pokeApiSpriteId
+            }
+            visualName={hud.activeDisplayName ?? activeVisual.displayName}
+            visualColor={
+              hud.visualColor ??
+              (activeIsShiny
+                ? activeVisual.shinyFallbackColor
+                : activeVisual.fallbackColor)
+            }
+            isShiny={activeIsShiny}
+            hp={hud.hp}
+            maxHp={hud.maxHp}
+            colorblindMode={displaySettings.colorblindMode}
+            onUnlockNode={handleUnlockSkillTreeNode}
+            onClose={handleCloseSkillTree}
+          />
+        )}
+
         {/* Pause Modal */}
         {gameState === 'PAUSED' && !showDisplaySettings && (
           <PauseModal
@@ -1733,13 +1937,36 @@ export default function App() {
           />
         )}
 
-        {/* Live Display Settings Modal (Screen Size / Zoom, Rotation & HUD Opacity) */}
-        {showDisplaySettings && (
+        {/* Live Display Settings Modal (Screen Size / Zoom, Rotation, Controls & HUD Opacity) */}
+        {showDisplaySettings && !showControlEditor && (
           <DisplaySettingsModal
             settings={displaySettings}
             isInRun={!isMenuOpen}
             onChange={setDisplaySettings}
+            onOpenControlEditor={() => {
+              soundEngine.playUi('modal_open');
+              setShowControlEditor(true);
+            }}
             onClose={handleCloseDisplaySettings}
+          />
+        )}
+
+        {/* Full-Viewport Interactive Drag & Resize Controls Layout Editor */}
+        {showControlEditor && (
+          <ControlLayoutEditor
+            layout={displaySettings.controlsLayout}
+            hudOpacity={displaySettings.hudOpacity}
+            colorblindMode={displaySettings.colorblindMode}
+            onChange={(nextLayout) =>
+              setDisplaySettings((prev) => ({
+                ...prev,
+                controlsLayout: nextLayout,
+              }))
+            }
+            onClose={() => {
+              soundEngine.playUi('modal_close');
+              setShowControlEditor(false);
+            }}
           />
         )}
 
@@ -1825,7 +2052,7 @@ export default function App() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Loja
+              {tNav('Loja')}
             </button>
             <button
               type="button"
@@ -1836,7 +2063,7 @@ export default function App() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Ranking
+              {tNav('Ranking')}
             </button>
             <button
               type="button"
@@ -1847,7 +2074,9 @@ export default function App() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {gameState === 'PLAYING' || gameState === 'WAVE_UPGRADE' ? 'Build' : 'Bestiário'}
+              {gameState === 'PLAYING' || gameState === 'WAVE_UPGRADE'
+                ? tNav('Build')
+                : tNav('Bestiário')}
             </button>
           </div>
         </div>
@@ -1884,6 +2113,8 @@ export default function App() {
               pvpRankingsLoading={pvpRankingsLoading}
               pvpRankingsError={pvpRankingsError}
               requestedBoardMode={rankingModeRequest?.mode}
+              requestedDifficulty={rankingModeRequest?.difficulty}
+              selectedDifficulty={selectedDifficulty}
               boardModeRequestNonce={rankingModeRequest?.nonce}
               onSignIn={() => {
                 void handleSignIn();
@@ -1905,6 +2136,7 @@ export default function App() {
                 gameState === 'LEVEL_UP' ||
                 gameState === 'BOSS_REWARD' ||
                 gameState === 'WAVE_UPGRADE' ||
+                gameState === 'SKILL_TREE' ||
                 gameState === 'STORY_DIALOGUE' ||
                 gameState === 'STORY_POKEBALL_CHOICE' ||
                 gameState === 'PAUSED'
@@ -1917,5 +2149,6 @@ export default function App() {
       <OfflineIndicator />
       <PWAUpdateBanner />
     </div>
+    </I18nProvider>
   );
 }

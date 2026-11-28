@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Crown } from 'lucide-react';
+import { useI18n } from '../game/i18n';
 import { BossAttributeChoice, BossRewardPayload } from '../game/types';
 import { GbaItemSprite, GbaTypePlate } from './GbaPixelIcons';
 import { PokemonPortrait } from './PokemonPortrait';
@@ -10,6 +11,7 @@ interface BossRewardModalProps {
 }
 
 export function BossRewardModal({ payload, onSelect }: BossRewardModalProps) {
+  const { t } = useI18n();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === '1' && payload.choices[0]) onSelect(payload.choices[0]);
@@ -45,8 +47,8 @@ export function BossRewardModal({ payload, onSelect }: BossRewardModalProps) {
               <Crown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {payload.bossIsMegaBoss
-                  ? `Mega Chefe Derrotado ★ (#${payload.bossCount})`
-                  : `Chefe #${payload.bossCount} Derrotado`}
+                  ? t('Mega Chefe Derrotado ★ (#{count})', { count: payload.bossCount })
+                  : t('Chefe #{count} Derrotado', { count: payload.bossCount })}
               </span>
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -59,7 +61,7 @@ export function BossRewardModal({ payload, onSelect }: BossRewardModalProps) {
               <GbaTypePlate type={payload.bossType} compact />
             </div>
             <p className="text-xs text-slate-300 mt-1">
-              Escolha 1 melhoria de atributo para fortalecer seu explorador.
+              {t('Escolha 1 melhoria de atributo para fortalecer seu explorador.')}
             </p>
           </div>
         </div>
@@ -92,7 +94,7 @@ export function BossRewardModal({ payload, onSelect }: BossRewardModalProps) {
                     </span>
                   </div>
                   <span className="text-xs font-mono-tabular text-slate-400 shrink-0 hidden sm:inline">
-                    Tecla {index + 1}
+                    {t('Tecla {num}', { num: index + 1 })}
                   </span>
                 </div>
                 <p

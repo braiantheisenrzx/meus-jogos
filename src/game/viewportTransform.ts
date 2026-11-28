@@ -55,19 +55,19 @@ export function getLogicalElementSize(
 
 /**
  * Converts viewport client coordinates (PointerEvent / MouseEvent / Touch)
- * into the canvas's logical (unrotated) coordinate space across 0/90/180/270° rotations.
+ * into an element's logical (unrotated) coordinate space across 0/90/180/270° rotations.
  */
-export function clientToCanvasLocal(
-  canvas: HTMLCanvasElement,
+export function clientToElementLocal(
+  el: HTMLElement,
   clientX: number,
   clientY: number
 ): { x: number; y: number; width: number; height: number } {
-  const rect = canvas.getBoundingClientRect();
-  const rot = getStageRotation(canvas);
+  const rect = el.getBoundingClientRect();
+  const rot = getStageRotation(el);
 
   if (rot === 90) {
-    const logicalW = canvas.clientWidth || rect.height || 1;
-    const logicalH = canvas.clientHeight || rect.width || 1;
+    const logicalW = el.clientWidth || rect.height || 1;
+    const logicalH = el.clientHeight || rect.width || 1;
     const scaleX = rect.height > 0 ? logicalW / rect.height : 1;
     const scaleY = rect.width > 0 ? logicalH / rect.width : 1;
     return {
@@ -79,8 +79,8 @@ export function clientToCanvasLocal(
   }
 
   if (rot === 270) {
-    const logicalW = canvas.clientWidth || rect.height || 1;
-    const logicalH = canvas.clientHeight || rect.width || 1;
+    const logicalW = el.clientWidth || rect.height || 1;
+    const logicalH = el.clientHeight || rect.width || 1;
     const scaleX = rect.height > 0 ? logicalW / rect.height : 1;
     const scaleY = rect.width > 0 ? logicalH / rect.width : 1;
     return {
@@ -92,8 +92,8 @@ export function clientToCanvasLocal(
   }
 
   if (rot === 180) {
-    const logicalW = canvas.clientWidth || rect.width || 1;
-    const logicalH = canvas.clientHeight || rect.height || 1;
+    const logicalW = el.clientWidth || rect.width || 1;
+    const logicalH = el.clientHeight || rect.height || 1;
     const scaleX = rect.width > 0 ? logicalW / rect.width : 1;
     const scaleY = rect.height > 0 ? logicalH / rect.height : 1;
     return {
@@ -104,8 +104,8 @@ export function clientToCanvasLocal(
     };
   }
 
-  const logicalW = canvas.clientWidth || rect.width || 1;
-  const logicalH = canvas.clientHeight || rect.height || 1;
+  const logicalW = el.clientWidth || rect.width || 1;
+  const logicalH = el.clientHeight || rect.height || 1;
   const scaleX = rect.width > 0 ? logicalW / rect.width : 1;
   const scaleY = rect.height > 0 ? logicalH / rect.height : 1;
   return {
@@ -114,4 +114,16 @@ export function clientToCanvasLocal(
     width: logicalW,
     height: logicalH,
   };
+}
+
+/**
+ * Converts viewport client coordinates (PointerEvent / MouseEvent / Touch)
+ * into the canvas's logical (unrotated) coordinate space across 0/90/180/270° rotations.
+ */
+export function clientToCanvasLocal(
+  canvas: HTMLCanvasElement,
+  clientX: number,
+  clientY: number
+): { x: number; y: number; width: number; height: number } {
+  return clientToElementLocal(canvas, clientX, clientY);
 }

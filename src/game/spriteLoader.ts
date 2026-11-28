@@ -38,6 +38,22 @@ class SpriteCollabManager {
   private readyCount = 0;
   private reducedMotion = false;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        this.retryFailedSheets();
+      });
+    }
+  }
+
+  public retryFailedSheets(): void {
+    for (const [key, entry] of this.cache.entries()) {
+      if (entry.status === 'failed') {
+        this.cache.delete(key);
+      }
+    }
+  }
+
   public setReducedMotion(enabled: boolean): void {
     this.reducedMotion = Boolean(enabled);
   }

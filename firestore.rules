@@ -44,6 +44,10 @@ service cloud.firestore {
       return (val is int || val is float) && val >= 0 && val <= maxVal;
     }
 
+    function isValidDifficulty(val) {
+      return val is string && val.size() >= 4 && val.size() <= 6 && val in ['easy', 'normal', 'hard'];
+    }
+
     function isValidStringList(val, minLen, maxLen) {
       return val is list &&
         val.size() >= minLen &&
@@ -484,6 +488,8 @@ service cloud.firestore {
           'wave_50',
           'wave_100',
           'wave_150_victory',
+          'wave_200',
+          'wave_250_victory',
           'score_15000',
           'bestiary_30'
         ]);
@@ -546,7 +552,7 @@ service cloud.firestore {
         isValidNonNegNumber(data.unconvertedScore, 100000000) &&
         isValidNonNegNumber(data.totalScoreEarned, 1000000000) &&
         isValidNonNegNumber(data.bestScore, 50000000) &&
-        isValidNonNegNumber(data.bestWave, 150) &&
+        isValidNonNegNumber(data.bestWave, 250) &&
         isValidNonNegNumber(data.bestKo, 500000) &&
         isValidNonNegNumber(data.bestTimeSec, 86400) &&
         isValidNonNegNumber(data.totalRuns, 100000) &&
@@ -564,13 +570,13 @@ service cloud.firestore {
         (!('pokemonScores' in data) || isValidPokemonScores(data.pokemonScores)) &&
         (!('unlockedSkins' in data) || isValidStringList(data.unlockedSkins, 0, 150)) &&
         (!('selectedSkins' in data) || isValidSelectedSkins(data.selectedSkins)) &&
-        isValidStringList(data.discoveredDexIds, 0, 220) &&
+        isValidStringList(data.discoveredDexIds, 0, 360) &&
         (!('arceusGachaResetV1' in data) || data.arceusGachaResetV1 is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
-    function isValidRankingEntry(data) {
+    function isValidRankingEntry(data, maxWave) {
       return data.keys().hasAll([
           'userId',
           'playerName',
@@ -597,6 +603,7 @@ service cloud.firestore {
           'starterDexId',
           'pokemonType',
           'isShiny',
+          'difficulty',
           'weekKey',
           'isPublic',
           'createdAt'
@@ -605,7 +612,7 @@ service cloud.firestore {
         isValidId(data.userId) &&
         isValidString(data.playerName, 1, 32) &&
         isValidNonNegNumber(data.score, 50000000) &&
-        isValidNonNegNumber(data.wave, 150) &&
+        isValidNonNegNumber(data.wave, maxWave) &&
         isValidNonNegNumber(data.koCount, 500000) &&
         isValidNonNegNumber(data.durationSec, 86400) &&
         isValidString(data.starterId, 1, 24) &&
@@ -614,6 +621,7 @@ service cloud.firestore {
         data.starterDexId.matches('^[0-9]{4}$') &&
         isValidPokemonType(data.pokemonType) &&
         data.isShiny is bool &&
+        (!('difficulty' in data) || isValidDifficulty(data.difficulty)) &&
         isValidString(data.weekKey, 8, 8) &&
         data.weekKey.matches('^[0-9]{4}-W[0-9]{2}$') &&
         data.isPublic == true &&
@@ -728,13 +736,13 @@ service cloud.firestore {
 
       allow create: if isVerified() &&
         isValidId(entryId) &&
-        isValidRankingEntry(incoming());
+        isValidRankingEntry(incoming(), 250);
 
-      // Immutable leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
+      // Immutable leaderboard entries (only legacy entries exceeding final wave 250 can be deleted)
       allow update: if false;
       allow delete: if isVerified() &&
         isValidId(entryId) &&
-        existing().wave > 150 &&
+        existing().wave > 250 &&
         (existing().userId == request.auth.uid || isAdmin());
     }
 
@@ -745,7 +753,7 @@ service cloud.firestore {
 
       allow create: if isVerified() &&
         isValidId(entryId) &&
-        isValidRankingEntry(incoming());
+        isValidRankingEntry(incoming(), 150);
 
       // Immutable Arena leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
       allow update: if false;
@@ -762,7 +770,7 @@ service cloud.firestore {
 
       allow create: if isVerified() &&
         isValidId(entryId) &&
-        isValidRankingEntry(incoming());
+        isValidRankingEntry(incoming(), 150);
 
       // Immutable Defesa do Ovo leaderboard entries (only legacy entries exceeding final wave 150 can be deleted)
       allow update: if false;

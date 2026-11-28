@@ -1,4 +1,5 @@
 import { GBA_TYPE_META } from '../game/constants';
+import { useI18n } from '../game/i18n';
 import { GbaExtraTypeId, GbaItemId, GbaStatusId } from '../game/types';
 import { PokemonTypeIcon } from './UploadedIcons';
 
@@ -12,10 +13,11 @@ interface GbaTypePlateProps {
  * Authentic Gen-3 GBA dual-tone pixel-art Type Emblem with elemental icon.
  */
 export function GbaTypePlate({ type, compact = false, className = '' }: GbaTypePlateProps) {
+  const { typeLabel } = useI18n();
   const meta = GBA_TYPE_META[type] ?? GBA_TYPE_META.normal;
   return (
     <span
-      title={meta.labelPt}
+      title={typeLabel(type)}
       className={`inline-flex items-center justify-center gap-1 font-mono-tabular font-bold uppercase tracking-wider text-white select-none rounded-[4px] border leading-none ${
         compact ? 'text-[9px] px-1.5 py-[2.5px]' : 'text-[10px] px-2 py-[3.5px]'
       } ${className}`}
@@ -31,7 +33,10 @@ export function GbaTypePlate({ type, compact = false, className = '' }: GbaTypeP
   );
 }
 
-const STATUS_META: Record<GbaStatusId, { code: string; bg: string; border: string }> = {
+const STATUS_META: Record<
+  GbaStatusId,
+  { code: string; bg: string; border: string; text?: string }
+> = {
   psn: { code: 'PSN', bg: '#B058C8', border: '#6A2E7A' },
   par: { code: 'PAR', bg: '#C8B818', border: '#746B0B' },
   slp: { code: 'SLP', bg: '#989888', border: '#55554C' },
@@ -41,15 +46,36 @@ const STATUS_META: Record<GbaStatusId, { code: string; bg: string; border: strin
   fnt: { code: 'FNT', bg: '#B82820', border: '#66120E' },
 };
 
-export function GbaStatusPlate({ status }: { status: GbaStatusId }) {
-  const meta = STATUS_META[status];
+const STATUS_META_COLORBLIND: Record<
+  GbaStatusId,
+  { code: string; bg: string; border: string; text?: string }
+> = {
+  psn: { code: 'PSN', bg: '#7E22CE', border: '#E9D5FF', text: '#FFFFFF' },
+  par: { code: 'PAR', bg: '#FACC15', border: '#713F12', text: '#0B1416' },
+  slp: { code: 'SLP', bg: '#475569', border: '#CBD5E1', text: '#FFFFFF' },
+  frz: { code: 'FRZ', bg: '#0284C7', border: '#BAE6FD', text: '#FFFFFF' },
+  brn: { code: 'BRN', bg: '#EA580C', border: '#FFEDD5', text: '#FFFFFF' },
+  cnf: { code: 'CNF', bg: '#C026D3', border: '#F5D0FE', text: '#FFFFFF' },
+  fnt: { code: 'FNT', bg: '#C2410C', border: '#FEF08A', text: '#FEF9C3' },
+};
+
+export function GbaStatusPlate({
+  status,
+  colorblindMode = false,
+}: {
+  status: GbaStatusId;
+  colorblindMode?: boolean;
+}) {
+  const meta = colorblindMode ? STATUS_META_COLORBLIND[status] : STATUS_META[status];
+  const isDarkText = meta.text === '#0B1416';
   return (
     <span
-      className="inline-flex items-center justify-center font-mono-tabular text-[9px] font-bold uppercase tracking-wider text-white rounded-[3px] border px-1.5 py-[2px] leading-none select-none"
+      className="inline-flex items-center justify-center font-mono-tabular text-[9px] font-bold uppercase tracking-wider rounded-[3px] border px-1.5 py-[2px] leading-none select-none"
       style={{
         backgroundColor: meta.bg,
         borderColor: meta.border,
-        textShadow: '1px 1px 0px rgba(0, 0, 0, 0.75)',
+        color: meta.text ?? '#FFFFFF',
+        textShadow: isDarkText ? 'none' : '1px 1px 0px rgba(0, 0, 0, 0.75)',
       }}
     >
       {meta.code}

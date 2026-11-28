@@ -27,11 +27,13 @@ import {
   ACHIEVEMENTS,
   BOSS_ARCHETYPES,
   ENEMY_ARCHETYPES,
+  MAX_DUNGEON_WAVE,
   MAX_GAME_WAVE,
   POKEMON_SKINS,
   SKIN_UNLOCK_SCORE_THRESHOLD,
   STARTERS,
   getCurrentIsoWeekKey,
+  getMaxWaveForMode,
 } from './game/constants';
 import { STORY_TOTAL_CHAPTERS } from './game/storyMode';
 import {
@@ -46,6 +48,7 @@ import {
   sanitizeUnlockedSkins,
 } from './game/storage';
 import {
+  GameDifficulty,
   GameMode,
   GuildUpgradeLevels,
   PlayerProgress,
@@ -112,19 +115,31 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Startup connectivity validation (per Firebase integration guidelines)
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+// Startup connectivity validation (skipped cleanly when offline)
 async function testConnection(): Promise<void> {
+  if (isBrowserOffline()) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (
+      !isBrowserOffline() &&
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
+      console.warn('Firebase offline mode active — using local save.');
     }
   }
 }
 void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
+  if (isBrowserOffline()) {
+    throw new Error('offline');
+  }
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
 }
@@ -197,9 +212,9 @@ function buildSanitizedProfileFields(uid: string, progress: PlayerProgress) {
     totalScoreEarned: clampInt(progress.totalScoreEarned, 0, 1000000000),
     bestScore: clampInt(progress.bestScore, 0, 50000000),
     bestWave: clampInt(
-      progress.bestWave <= MAX_GAME_WAVE ? progress.bestWave : 0,
+      progress.bestWave <= MAX_DUNGEON_WAVE ? progress.bestWave : 0,
       0,
-      MAX_GAME_WAVE
+      MAX_DUNGEON_WAVE
     ),
     bestKo: clampInt(progress.bestKo, 0, 500000),
     bestTimeSec: clampInt(progress.bestTimeSec, 0, 86400),
@@ -223,7 +238,7 @@ function buildSanitizedProfileFields(uid: string, progress: PlayerProgress) {
     pokemonScores,
     unlockedSkins,
     selectedSkins,
-    discoveredDexIds: Array.from(new Set(progress.discoveredDexIds)).slice(0, 220),
+    discoveredDexIds: Array.from(new Set(progress.discoveredDexIds)).slice(0, 360),
     arceusGachaResetV1: true,
   };
 }
@@ -297,6 +312,9 @@ export async function loadAndSyncCloudProfile(
   user: User,
   localProgress: PlayerProgress
 ): Promise<PlayerProgress> {
+  if (isBrowserOffline()) {
+    return localProgress;
+  }
   const path = `players/${user.uid}`;
   const ref = doc(db, 'players', user.uid);
 
@@ -304,6 +322,7 @@ export async function loadAndSyncCloudProfile(
   try {
     snap = await getDoc(ref);
   } catch (error) {
+    if (isBrowserOffline()) return localProgress;
     handleFirestoreError(error, OperationType.GET, path);
   }
 
@@ -457,8 +476,8 @@ export async function loadAndSyncCloudProfile(
       typeof cloud.bestScore === 'number' ? cloud.bestScore : 0
     ),
     bestWave: Math.max(
-      localProgress.bestWave <= MAX_GAME_WAVE ? localProgress.bestWave : 0,
-      typeof cloud.bestWave === 'number' && cloud.bestWave <= MAX_GAME_WAVE
+      localProgress.bestWave <= MAX_DUNGEON_WAVE ? localProgress.bestWave : 0,
+      typeof cloud.bestWave === 'number' && cloud.bestWave <= MAX_DUNGEON_WAVE
         ? cloud.bestWave
         : 0
     ),
@@ -532,6 +551,7 @@ export async function saveCloudProfile(
   uid: string,
   progress: PlayerProgress
 ): Promise<void> {
+  if (isBrowserOffline()) return;
   const path = `players/${uid}`;
   const ref = doc(db, 'players', uid);
   const fields = buildSanitizedProfileFields(uid, progress);
@@ -582,6 +602,11 @@ export async function saveCloudProfile(
   }
 }
 
+function normalizeRankingDifficulty(val: unknown): GameDifficulty {
+  if (val === 'easy' || val === 'hard') return val;
+  return 'normal';
+}
+
 export async function submitRankingEntry(
   user: User,
   playerName: string,
@@ -594,6 +619,7 @@ export async function submitRankingEntry(
     starterDexId: string;
     pokemonType: PokemonTypeId;
     isShiny: boolean;
+    difficulty?: GameDifficulty;
   },
   mode: GameMode = 'dungeon'
 ): Promise<void> {
@@ -611,6 +637,7 @@ export async function submitRankingEntry(
   const safeDexId = /^[0-9]{4}$/.test(payload.starterDexId)
     ? payload.starterDexId
     : '0025';
+  const safeDifficulty = normalizeRankingDifficulty(payload.difficulty);
 
   const resolvedPlayerName =
     playerName && playerName.trim().length > 0 && playerName.trim() !== 'Explorador'
@@ -622,13 +649,14 @@ export async function submitRankingEntry(
       userId: user.uid,
       playerName: resolvedPlayerName,
       score: clampInt(payload.score, 0, 50000000),
-      wave: clampInt(payload.wave, 1, MAX_GAME_WAVE),
+      wave: clampInt(payload.wave, 1, getMaxWaveForMode(mode)),
       koCount: clampInt(payload.koCount, 0, 500000),
       durationSec: clampInt(payload.durationSec, 0, 86400),
       starterId: payload.starterId,
       starterDexId: safeDexId,
       pokemonType: payload.pokemonType,
       isShiny: Boolean(payload.isShiny),
+      difficulty: safeDifficulty,
       weekKey: getCurrentIsoWeekKey(),
       isPublic: true,
       createdAt: serverTimestamp(),
@@ -724,13 +752,14 @@ export async function purgeOverMaxWaveRankings(user: User): Promise<void> {
     'td_rankings',
   ];
   for (const col of collections) {
+    const colMaxWave = col === 'rankings' ? MAX_DUNGEON_WAVE : MAX_GAME_WAVE;
     try {
       const q = query(collection(db, col), where('isPublic', '==', true));
       const snap = await getDocs(q);
       for (const docSnap of snap.docs) {
         const d = docSnap.data();
         const wave = Number(d.wave ?? 0);
-        if (wave > MAX_GAME_WAVE) {
+        if (wave > colMaxWave) {
           tryDeleteOverMaxWaveEntry(col, docSnap.id, String(d.userId ?? ''));
         }
       }
@@ -747,6 +776,7 @@ function subscribeRankingsCollection(
   onErrorCallback?: (message: string) => void
 ): Unsubscribe {
   const q = query(collection(db, collectionPath), where('isPublic', '==', true));
+  const colMaxWave = collectionPath === 'rankings' ? MAX_DUNGEON_WAVE : MAX_GAME_WAVE;
 
   return onSnapshot(
     q,
@@ -755,7 +785,7 @@ function subscribeRankingsCollection(
       for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
         const wave = Number(d.wave ?? 1);
-        if (wave > MAX_GAME_WAVE) {
+        if (wave > colMaxWave) {
           tryDeleteOverMaxWaveEntry(
             collectionPath,
             docSnap.id,
@@ -779,6 +809,7 @@ function subscribeRankingsCollection(
           starterDexId: String(d.starterDexId ?? '0025'),
           pokemonType: (d.pokemonType as PokemonTypeId) ?? 'electric',
           isShiny: Boolean(d.isShiny),
+          difficulty: normalizeRankingDifficulty(d.difficulty),
           weekKey: String(d.weekKey ?? getCurrentIsoWeekKey()),
           createdAtMs: createdMs,
         });
@@ -794,9 +825,15 @@ function subscribeRankingsCollection(
     },
     (error) => {
       if (onErrorCallback) {
-        onErrorCallback(errorMessage);
+        onErrorCallback(
+          isBrowserOffline()
+            ? 'Modo Offline — o ranking online sincroniza quando você reconectar.'
+            : errorMessage
+        );
       }
-      handleFirestoreError(error, OperationType.LIST, collectionPath);
+      if (!isBrowserOffline()) {
+        console.warn(`Firestore ranking listener (${collectionPath}):`, error);
+      }
     }
   );
 }
@@ -874,9 +911,15 @@ export function subscribePublicPvpRankings(
     },
     (error) => {
       if (onErrorCallback) {
-        onErrorCallback('Não foi possível sincronizar o ranking PvP agora.');
+        onErrorCallback(
+          isBrowserOffline()
+            ? 'Modo Offline — o ranking PvP sincroniza quando você reconectar.'
+            : 'Não foi possível sincronizar o ranking PvP agora.'
+        );
       }
-      handleFirestoreError(error, OperationType.LIST, 'pvp_rankings');
+      if (!isBrowserOffline()) {
+        console.warn('Firestore ranking listener (pvp_rankings):', error);
+      }
     }
   );
 }

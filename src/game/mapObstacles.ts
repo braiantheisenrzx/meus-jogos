@@ -2,6 +2,19 @@ import {
   pickAmbientBerryForZone,
   pickAmbientFlowerForZone,
 } from './uploadedIconSheets';
+import {
+  STORY_ACID_STREAMS,
+  STORY_BEACH_POOLS,
+  STORY_BOG_POOLS,
+  STORY_CLOUD_POCKETS,
+  STORY_CRYSTAL_SHARDS,
+  STORY_GLACIER_SHEETS,
+  STORY_HAUNTED_LANTERNS,
+  STORY_JUNGLE_THORNS,
+  STORY_SPORE_RINGS,
+  STORY_VOLCANO_FISSURES,
+  STORY_VOLCANO_POOLS,
+} from './storyTerrainInteractions';
 
 export type MapObstacleKind = 'rock' | 'fallen_tree' | 'standing_tree';
 export type RockVariant = 'boulder' | 'mossy_cluster' | 'crag';
@@ -2150,28 +2163,22 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Costa Coralina') {
     // Sunlit turquoise tidepools & shallow coastal lagoons
     ctx.save();
-    const pools = [
-      { x: -320, y: -180, rx: 145, ry: 95, rot: -0.25 },
-      { x: 340, y: 120, rx: 160, ry: 105, rot: 0.3 },
-      { x: -240, y: 310, rx: 120, ry: 74, rot: 0.15 },
-      { x: 260, y: -330, rx: 135, ry: 80, rot: -0.2 },
-    ];
-    for (let i = 0; i < pools.length; i++) {
-      const p = pools[i];
+    for (let i = 0; i < STORY_BEACH_POOLS.length; i++) {
+      const p = STORY_BEACH_POOLS[i];
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.fillStyle = 'rgba(14, 116, 144, 0.46)';
+      ctx.rotate(p.rot ?? 0);
+      ctx.fillStyle = 'rgba(14, 116, 144, 0.52)';
       ctx.beginPath();
       ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(34, 211, 238, 0.42)';
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.48)';
       ctx.beginPath();
       ctx.ellipse(0, 0, p.rx * 0.82, p.ry * 0.82, 0, 0, Math.PI * 2);
       ctx.fill();
       // Animated tidepool foam ring
       const ripple = 0.88 + (reducedMotion ? 0 : Math.sin(ambientTime * 2 + i * 1.4) * 0.04);
-      ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.62)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.ellipse(0, 0, p.rx * ripple, p.ry * ripple, 0, 0, Math.PI * 2);
@@ -2183,30 +2190,44 @@ function drawStoryBiomeLandmarks(
   }
 
   if (zoneName === 'Cratera Vulcânica') {
-    // Glowing molten magma veins & central volcanic caldera cracks
+    // Glowing molten magma veins & bubbling lava caldera pools
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const fissures: Array<Array<[number, number]>> = [
-      [[-520, -280], [-260, -140], [-40, -190], [180, -70], [460, -220]],
-      [[-460, 260], [-190, 140], [40, 210], [290, 90], [520, 240]],
-      [[-120, -480], [-30, -200], [60, 10], [-20, 260], [90, 480]],
-    ];
-    for (const vein of fissures) {
+    for (const vein of STORY_VOLCANO_FISSURES) {
       ctx.beginPath();
       ctx.moveTo(vein[0][0], vein[0][1]);
       for (let i = 1; i < vein.length; i++) {
         ctx.lineTo(vein[i][0], vein[i][1]);
       }
-      ctx.strokeStyle = `rgba(234, 88, 12, ${(0.34 + pulse * 0.16).toFixed(3)})`;
-      ctx.lineWidth = 22;
+      ctx.strokeStyle = `rgba(220, 38, 38, ${(0.42 + pulse * 0.18).toFixed(3)})`;
+      ctx.lineWidth = 28;
       ctx.stroke();
-      ctx.strokeStyle = `rgba(251, 146, 60, ${(0.58 + pulse * 0.24).toFixed(3)})`;
-      ctx.lineWidth = 9;
+      ctx.strokeStyle = `rgba(249, 115, 22, ${(0.68 + pulse * 0.22).toFixed(3)})`;
+      ctx.lineWidth = 14;
       ctx.stroke();
-      ctx.strokeStyle = `rgba(254, 240, 138, ${(0.55 + pulse * 0.28).toFixed(3)})`;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(0.64 + pulse * 0.26).toFixed(3)})`;
+      ctx.lineWidth = 5;
       ctx.stroke();
+    }
+    for (let i = 0; i < STORY_VOLCANO_POOLS.length; i++) {
+      const p = STORY_VOLCANO_POOLS[i];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot ?? 0);
+      ctx.fillStyle = `rgba(220, 38, 38, ${(0.55 + pulse * 0.18).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(249, 115, 22, ${(0.72 + pulse * 0.2).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.rx * 0.76, p.ry * 0.76, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(254, 240, 138, ${(0.58 + pulse * 0.26).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.rx * 0.4, p.ry * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
     return;
@@ -2215,13 +2236,7 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Geleira Cristalina') {
     // Shimmering frozen glacial mirrors & crystalline reflection bands
     ctx.save();
-    const sheets = [
-      { x: 0, y: 0, rx: 210, ry: 150 },
-      { x: -340, y: -220, rx: 135, ry: 95 },
-      { x: 340, y: 200, rx: 140, ry: 98 },
-      { x: 280, y: -270, rx: 115, ry: 80 },
-    ];
-    for (const s of sheets) {
+    for (const s of STORY_GLACIER_SHEETS) {
       ctx.fillStyle = 'rgba(125, 211, 252, 0.38)';
       ctx.beginPath();
       ctx.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2);
@@ -2293,6 +2308,42 @@ function drawStoryBiomeLandmarks(
       ctx.lineTo(lx, ly);
       ctx.fill();
     }
+    // Thorny jungle bramble patches (interactive 'thorns' scenario hazard)
+    for (let i = 0; i < STORY_JUNGLE_THORNS.length; i++) {
+      const th = STORY_JUNGLE_THORNS[i];
+      ctx.save();
+      ctx.translate(th.x, th.y);
+      ctx.rotate(th.rot ?? 0);
+      ctx.fillStyle = 'rgba(20, 83, 45, 0.58)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, th.rx, th.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(132, 204, 22, 0.62)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      // Tangled thorny vines & crisp thorn barbs
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-th.rx * 0.72, -th.ry * 0.18);
+      ctx.quadraticCurveTo(0, th.ry * 0.42, th.rx * 0.72, -th.ry * 0.15);
+      ctx.moveTo(-th.rx * 0.62, th.ry * 0.3);
+      ctx.quadraticCurveTo(0, -th.ry * 0.45, th.rx * 0.64, th.ry * 0.22);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(251, 113, 133, 0.85)';
+      for (let s = 0; s < 10; s++) {
+        const a = (s / 10) * Math.PI * 2 + i * 0.4;
+        const bx = Math.cos(a) * th.rx * 0.68;
+        const by = Math.sin(a) * th.ry * 0.68;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 5.5);
+        ctx.lineTo(bx + 3.2, by + 3.2);
+        ctx.lineTo(bx - 3.2, by + 3.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     ctx.restore();
     return;
   }
@@ -2300,20 +2351,14 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Pântano das Brumas') {
     // Bubbling toxic bog pools
     ctx.save();
-    const bogs = [
-      { x: -280, y: -150, rx: 140, ry: 88 },
-      { x: 290, y: 140, rx: 155, ry: 95 },
-      { x: 10, y: -260, rx: 115, ry: 72 },
-      { x: -160, y: 270, rx: 125, ry: 76 },
-    ];
-    for (let i = 0; i < bogs.length; i++) {
-      const b = bogs[i];
-      ctx.fillStyle = 'rgba(88, 28, 135, 0.42)';
+    for (let i = 0; i < STORY_BOG_POOLS.length; i++) {
+      const b = STORY_BOG_POOLS[i];
+      ctx.fillStyle = 'rgba(88, 28, 135, 0.46)';
       ctx.beginPath();
-      ctx.ellipse(b.x, b.y, b.rx, b.ry, 0.15 * i, 0, Math.PI * 2);
+      ctx.ellipse(b.x, b.y, b.rx, b.ry, b.rot ?? 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = `rgba(163, 230, 53, ${(0.28 + pulse * 0.2).toFixed(3)})`;
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = `rgba(163, 230, 53, ${(0.34 + pulse * 0.22).toFixed(3)})`;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
     }
     ctx.restore();
@@ -2340,13 +2385,7 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Caverna de Cristal') {
     // Faceted glowing crystal floor prisms
     ctx.save();
-    const shards = [
-      { x: 0, y: 0, r: 150, c: 'rgba(56, 189, 248, 0.24)' },
-      { x: -310, y: -210, r: 96, c: 'rgba(232, 121, 249, 0.24)' },
-      { x: 320, y: 180, r: 105, c: 'rgba(56, 189, 248, 0.24)' },
-      { x: 260, y: -250, r: 88, c: 'rgba(129, 140, 248, 0.25)' },
-    ];
-    for (const sh of shards) {
+    for (const sh of STORY_CRYSTAL_SHARDS) {
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI) / 3 + 0.2;
@@ -2393,12 +2432,7 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Jardim dos Cogumelos') {
     // Bioluminescent fairy rings of spores
     ctx.save();
-    const rings = [
-      { x: 0, y: 0, r: 175, c: 'rgba(244, 114, 182, 0.34)' },
-      { x: -300, y: 180, r: 110, c: 'rgba(45, 212, 191, 0.34)' },
-      { x: 300, y: -190, r: 115, c: 'rgba(244, 114, 182, 0.34)' },
-    ];
-    for (const rg of rings) {
+    for (const rg of STORY_SPORE_RINGS) {
       ctx.strokeStyle = rg.c;
       ctx.lineWidth = 4;
       ctx.setLineDash([14, 12]);
@@ -2447,13 +2481,10 @@ function drawStoryBiomeLandmarks(
     // Drifting sunlit cloud billows beneath the sky plateau
     ctx.save();
     const drift = reducedMotion ? 0 : Math.sin(ambientTime * 0.7) * 18;
-    const clouds = [
-      [-310 + drift, -180, 115],
-      [290 - drift, 170, 125],
-      [-210 - drift, 260, 95],
-      [230 + drift, -260, 105],
-    ];
-    for (const [cx, cy, r] of clouds) {
+    for (let i = 0; i < STORY_CLOUD_POCKETS.length; i++) {
+      const [bx, by, r] = STORY_CLOUD_POCKETS[i];
+      const cx = i === 0 || i === 3 ? bx + drift : bx - drift;
+      const cy = by;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -2486,10 +2517,18 @@ function drawStoryBiomeLandmarks(
   }
 
   if (zoneName === 'Forja de Aço') {
-    // Rotating metallic foundry gear inlay
+    // Rotating metallic foundry gear inlay + glowing molten furnace core
     ctx.save();
     const rot = reducedMotion ? 0 : ambientTime * 0.22;
     ctx.translate(0, 0);
+    ctx.fillStyle = `rgba(234, 88, 12, ${(0.28 + pulse * 0.18).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 115, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(251, 146, 60, ${(0.24 + pulse * 0.16).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 68, 0, Math.PI * 2);
+    ctx.fill();
     ctx.rotate(rot);
     ctx.strokeStyle = 'rgba(45, 212, 191, 0.30)';
     ctx.lineWidth = 10;
@@ -2498,8 +2537,8 @@ function drawStoryBiomeLandmarks(
     ctx.arc(0, 0, 190, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.strokeStyle = `rgba(251, 146, 60, ${(0.32 + pulse * 0.2).toFixed(3)})`;
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = `rgba(251, 146, 60, ${(0.48 + pulse * 0.24).toFixed(3)})`;
+    ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.arc(0, 0, 115, 0, Math.PI * 2);
     ctx.stroke();
@@ -2510,14 +2549,7 @@ function drawStoryBiomeLandmarks(
   if (zoneName === 'Floresta Assombrada') {
     // Eerie spectral ritual lantern circles
     ctx.save();
-    const lanterns = [
-      [-280, -200],
-      [280, -200],
-      [-280, 200],
-      [280, 200],
-      [0, 0],
-    ];
-    for (const [lx, ly] of lanterns) {
+    for (const [lx, ly] of STORY_HAUNTED_LANTERNS) {
       ctx.fillStyle = `rgba(192, 132, 252, ${(0.14 + pulse * 0.14).toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(lx, ly, 78, 0, Math.PI * 2);
@@ -2536,19 +2568,15 @@ function drawStoryBiomeLandmarks(
     // Glowing acid fissures cutting through purple stone
     ctx.save();
     ctx.lineCap = 'round';
-    const streams: Array<Array<[number, number]>> = [
-      [[-500, -240], [-140, -110], [160, -190], [490, -80]],
-      [[-460, 220], [-80, 120], [220, 210], [500, 110]],
-    ];
-    for (const st of streams) {
+    for (const st of STORY_ACID_STREAMS) {
       ctx.beginPath();
       ctx.moveTo(st[0][0], st[0][1]);
       for (let i = 1; i < st.length; i++) ctx.lineTo(st[i][0], st[i][1]);
-      ctx.strokeStyle = `rgba(132, 204, 22, ${(0.3 + pulse * 0.18).toFixed(3)})`;
-      ctx.lineWidth = 20;
+      ctx.strokeStyle = `rgba(132, 204, 22, ${(0.38 + pulse * 0.2).toFixed(3)})`;
+      ctx.lineWidth = 24;
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(217, 249, 157, 0.5)';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(217, 249, 157, 0.62)';
+      ctx.lineWidth = 6;
       ctx.stroke();
     }
     ctx.restore();

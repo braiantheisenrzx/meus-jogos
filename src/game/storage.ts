@@ -9,12 +9,14 @@ import {
   GACHA_RARITY_META,
   GACHA_SINGLE_COST,
   GUILD_UPGRADES,
+  MAX_DUNGEON_WAVE,
   MAX_GAME_WAVE,
   POKEMON_SKINS,
   SCORE_PER_COIN,
   SKIN_UNLOCK_SCORE_THRESHOLD,
   STARTERS,
   getGuildUpgradeCost,
+  getMaxWaveForMode,
   getSkinById,
 } from './constants';
 import { STORY_TOTAL_CHAPTERS } from './storyMode';
@@ -70,6 +72,8 @@ export function getAchievementMetricValue(
     case 'wave_20':
     case 'wave_50':
     case 'wave_100':
+    case 'wave_200':
+    case 'wave_250_victory':
       return progress.bestWave;
     case 'wave_150_victory':
       return Math.max(progress.victoriesCount, progress.bestWave >= MAX_GAME_WAVE ? 1 : 0);
@@ -916,7 +920,8 @@ export function recordRunResult(
   achievementCoinsEarned: number;
   storyUnlockedStarterId: StarterId | null;
 } {
-  const safeWave = Math.min(MAX_GAME_WAVE, Math.max(1, Math.floor(payload.wave)));
+  const maxModeWave = getMaxWaveForMode(payload.mode ?? 'dungeon');
+  const safeWave = Math.min(maxModeWave, Math.max(1, Math.floor(payload.wave)));
   const isNewScoreRecord = payload.score > progress.bestScore && payload.score >= 200;
   const isNewWaveRecord = safeWave > progress.bestWave && safeWave >= 2;
 
@@ -983,7 +988,7 @@ export function recordRunResult(
     totalScoreEarned: progress.totalScoreEarned + payload.score,
     bestScore: Math.max(progress.bestScore, payload.score),
     bestWave: Math.max(
-      progress.bestWave <= MAX_GAME_WAVE ? progress.bestWave : 0,
+      progress.bestWave <= MAX_DUNGEON_WAVE ? progress.bestWave : 0,
       safeWave
     ),
     bestKo: Math.max(progress.bestKo, payload.koCount),

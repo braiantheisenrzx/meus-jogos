@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   Swords,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { arenaCoopClient, type CoopConnectionStatus } from '../game/coopClient';
@@ -25,6 +26,8 @@ import type {
 } from '../game/coopTypes';
 import { soundEngine } from '../game/audio';
 import { getPvpMaxAmmo } from '../game/engine';
+import { useI18n } from '../game/i18n';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { PokemonPortrait } from './PokemonPortrait';
 
 interface ArenaCoopLobbyModalProps {
@@ -48,6 +51,8 @@ export function ArenaCoopLobbyModal({
   onMatchStart,
   onClose,
 }: ArenaCoopLobbyModalProps) {
+  const { t } = useI18n();
+  const isOnline = useOnlineStatus();
   const isPvp = lobbyMode === 'pvp';
   const [connStatus, setConnStatus] = useState<CoopConnectionStatus>(
     arenaCoopClient.getStatus()
@@ -68,7 +73,7 @@ export function ArenaCoopLobbyModal({
   }, [profile.name]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || !isOnline) {
       setRoom(null);
       setErrorMsg(null);
       return;
@@ -126,7 +131,7 @@ export function ArenaCoopLobbyModal({
       unsubStatus();
       unsubMsg();
     };
-  }, [open, lobbyMode, onMatchStart]);
+  }, [open, isOnline, lobbyMode, onMatchStart]);
 
   // Keep waiting room profile synced if user updates display name
   useEffect(() => {
@@ -279,6 +284,27 @@ export function ArenaCoopLobbyModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto panel-scroll p-4 sm:p-5 space-y-4">
+          {!isOnline ? (
+            <div className="py-8 px-4 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center mx-auto">
+                <WifiOff className="w-6 h-6 text-amber-300" aria-hidden="true" />
+              </div>
+              <h3 className="font-display text-base font-bold text-slate-100">
+                {t('Requer internet para salas online (Co-op / PvP)')}
+              </h3>
+              <p className="text-xs text-slate-300 max-w-sm mx-auto leading-relaxed">
+                {t('Sem internet · Modos solo funcionam normalmente')}
+              </p>
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                className="min-h-[42px] px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0B1416] text-xs font-display font-bold"
+              >
+                {t('Fechar')}
+              </button>
+            </div>
+          ) : (
+            <>
           {connStatus !== 'connected' && (
             <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs text-amber-200 flex items-center gap-2">
               <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
@@ -778,6 +804,8 @@ export function ArenaCoopLobbyModal({
                 )}
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>
